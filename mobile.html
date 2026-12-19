@@ -1522,7 +1522,7 @@ class Game {
     for (const a of p.st.sepAttacks){ if (o.defeated||this.over) break; await this.damage(p,o,a.amt,{indef:a.indef,label:a.label,tag:a.tag,tagName:a.label}); await this.flushRetaliation(o,p); }
     if (p.def.volleys) { await p.def.volleys(this,p,o); await this.flushRetaliation(o,p); }
     if (this.over||o.defeated) return;
-    if (p.st.critMass){ this.log(`${o.name} is struck by Critical Mass`,'dmg'); if (o.down){ this.log(`${o.name} is already at 0 this turn, so Critical Mass has no effect until they recover`,'info'); } else if (o.injured){ o.defeated=true; this.log(`${o.name} is defeated!`,'dmg'); this.checkDefeat(); return; } else this.applyHp(p,o,o.hp,{indef:true,label:'Critical Mass'}); if(this.over) return; }
+    if (p.st.critMass){ this.log(`${o.name} is struck by Critical Mass`,'dmg'); if (o.down){ this.log(`${o.name} is already at 0 this turn, so Critical Mass has no effect until they recover`,'info'); } else if (o.injured){ o.defeated=true; this.log(`${o.name} is defeated!`,'dmg'); this.checkDefeat(); return; } else { o.injured=true; this.log(`${o.name} is immediately injured`,'dmg'); this.applyHp(p,o,o.hp,{indef:true,label:'Critical Mass'}); } if(this.over) return; }
     // finisher
     const fs=p.st.chosen.find(s=>s.isFin);
     if (fs && fs.finDmg>0){ await this.damage(p,o,fs.finDmg,{label:fs.abil.name,tag:'fin',tagName:fs.abil.name,indef:fs.finIndef}); await this.flushRetaliation(o,p); }
