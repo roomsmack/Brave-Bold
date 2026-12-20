@@ -1008,7 +1008,7 @@ class Game {
     const self=this;
     const order = (cls)=>{ // candidate single-item indices for cls in preference order
       const r=[];
-      const pref = (it)=> it.virt? 3 : (it.bonus!==undefined? (cls==='C'?2:0) : 1) + (it.half?0.5:0);
+      const pref = (it)=> it.virt? 3 : (it.bonus!==undefined? (cls==='C'?2:0) : 1) + (it.half?0.5:0) + (it.tok&&it.tok.k==='cm'?1.5:0); // keep a Critical Mass token free for its own activation
       items.forEach((it,i)=>{ if(!used[i] && it.c===cls) r.push(i); });
       r.sort((a,b)=>pref(items[a])-pref(items[b]));
       return r;
