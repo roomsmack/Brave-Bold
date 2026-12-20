@@ -1308,7 +1308,7 @@ class Game {
       const cm=p.draw.find(t=>t.k==='cm'&&t.t===cls&&!this.isAllocated(p,t));
       if (!cm) continue;
       let need=10; if (p.draw.some(t=>t.t==='CMD')) need-=3;
-      const items=this.buildItems(p,p.st.allocTok).filter(it=>it.c===cls && it.tok!==cm && !it.virt);
+      const items=this.buildItems(p,this.exSpent(p)).filter(it=>it.c===cls && it.tok!==cm && !it.virt); // skip draw and bonus tokens already spent on abilities
       if (items.length>=need){
         const u=await this.yesno(p,`Activate Critical Mass (use ${need} ${TNAME[cls]} tokens)? ${o.name} is immediately injured.`);
         if (u){ this.log(`CRITICAL MASS! ${p.name} unleashes it on ${o.name}`,'crisis');
