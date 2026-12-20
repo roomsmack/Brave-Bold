@@ -2784,7 +2784,7 @@ function startGame(meKey, cpuKey, seed){
 }
 function beginGame(me, cpu, seed){
   $('#setup').hidden=true; $('#table').hidden=false; $('#log').innerHTML=''; UI.logCount=0;
-  UI.refKey=null; UI.readySet=null; UI.feedSeen=0; UI.phaseKey=null; UI.phQ=[]; UI.formView={};
+  UI.refKey=null; UI.endShown=false; UI.readySet=null; UI.feedSeen=0; UI.phaseKey=null; UI.phQ=[]; UI.formView={};
   ['#mydraw','#mymeter','#oppdraw','#oppmeter','#mybonus'].forEach(s=>{ const e=$(s); if (e) e.innerHTML=''; });
   const g=new Game(me,cpu,{seed:seed||undefined, human:0, ui:UI, onLog:()=>{}, onUpdate:()=>render()});
   UI.g=g; UI.human=g.players[0];
@@ -2795,6 +2795,7 @@ function beginGame(me, cpu, seed){
 function render(){
   const g=UI.g; if (!g) return;
   const me=g.players[0], cpu=g.players[1];
+  if (g.over && !UI.endShown){ UI.endShown=true; setTimeout(()=>{ if (UI.g===g) showEndScreen(g); }, RMQ.matches?200:1100); }
   $('#hdr-turn').textContent=`Turn ${g.turn}`;
   $('#hdr-phase').textContent={setup:'Setup',watchtower:'Watchtower',prep:'Preparation',combat:'Combat',power:'Power-Up'}[g.phase]||g.phase;
   $('#hdr-deck').textContent=`${g.deck?g.deck.length:0} left`;
@@ -2988,6 +2989,64 @@ function showMatchup(me,cpu){
     let done=false; const end=()=>{ if (done) return; done=true; document.removeEventListener('keydown',end); el.classList.add('out'); el.classList.remove('in'); setTimeout(()=>{ el.remove(); res(); }, RMQ.matches?0:320); };
     el.addEventListener('click',end); document.addEventListener('keydown',end); setTimeout(end, 2800);
   });
+}
+// ---------- end screen: YOU WIN / YOU LOSE with both portraits, an X through the loser ----------
+const END_CSS=`.end-screen{position:fixed; inset:0; z-index:50; display:grid; grid-template-rows:auto 1fr auto; justify-items:center; gap:clamp(10px,2.4vh,24px); padding:max(clamp(16px,4vh,44px),env(safe-area-inset-top,0px)) clamp(14px,4vw,48px) max(clamp(16px,3vh,32px),env(safe-area-inset-bottom,0px)); background:var(--paper,#fff); color:var(--ink,#131313); font-family:var(--f,Inter,Arial,sans-serif); overflow:hidden; opacity:0; transition:opacity .35s ease}
+.end-screen.in{opacity:1} .end-screen.out{opacity:0}
+.end-screen::before{content:""; position:absolute; left:0; right:0; top:56%; height:clamp(90px,20vh,170px); transform:translateY(-50%); background:var(--hatch,repeating-linear-gradient(45deg,#e6e5e2 0 7px,#f4f3f1 7px 14px)); border-top:1.5px solid currentColor; border-bottom:1.5px solid currentColor; z-index:-1}
+.end-title{margin:0; text-align:center; line-height:.9; display:grid; gap:6px}
+.end-title b{display:block; font-size:clamp(54px,12vw,150px); font-weight:900; letter-spacing:-.01em; text-transform:uppercase; text-shadow:0 5px 0 var(--grey,#ededeb), 0 6.5px 0 currentColor; transform:scale(1.9); opacity:0; transition:transform .5s .1s cubic-bezier(.2,1.5,.4,1), opacity .2s .1s}
+.end-screen.in .end-title b{transform:none; opacity:1}
+.end-screen.lose .end-title b{color:var(--bad,#a3202a)}
+.end-title span{font-size:clamp(12px,1.5vw,15px); font-weight:700; letter-spacing:.06em; color:var(--muted,#6a6965); opacity:0; transition:opacity .4s .7s}
+.end-screen.in .end-title span{opacity:1}
+.end-duel{display:flex; align-items:center; justify-content:center; gap:clamp(14px,5vw,72px); min-height:0; width:100%}
+.end-side{display:grid; gap:10px; justify-items:center; min-width:0; min-height:0; transition:transform .6s .25s cubic-bezier(.2,.75,.25,1), opacity .4s .25s; opacity:0}
+.end-side.l{transform:translateX(-36px)} .end-side.r{transform:translateX(36px)} .end-screen.in .end-side{transform:none; opacity:1}
+.end-pic{position:relative; height:min(46vh,440px); aspect-ratio:3/4; border:2px solid currentColor; border-radius:12px; box-shadow:0 4px 0 currentColor; background:var(--grey,#eee); overflow:hidden}
+.end-pic img,.end-pic .noart{width:100%; height:100%; object-fit:cover; display:flex; align-items:center; justify-content:center; font-size:72px; font-weight:900}
+.end-side.win .end-pic{height:min(52vh,500px); box-shadow:0 4px 0 currentColor, 0 0 0 6px var(--paper,#fff), 0 0 0 8px #c99a2e, 0 0 38px 10px rgba(214,165,52,.55)}
+.end-side.lose .end-pic img,.end-side.lose .end-pic .noart{filter:grayscale(1) brightness(.75); transition:filter .6s .9s}
+.end-x{position:absolute; inset:0; width:100%; height:100%; pointer-events:none}
+.end-x path{fill:none; stroke:#d0202c; stroke-width:15; stroke-linecap:round; stroke-dasharray:150; stroke-dashoffset:150; filter:drop-shadow(0 2px 0 rgba(0,0,0,.45))}
+.end-screen.in .end-x path:nth-child(1){transition:stroke-dashoffset .28s 1.05s cubic-bezier(.6,0,.4,1); stroke-dashoffset:0}
+.end-screen.in .end-x path:nth-child(2){transition:stroke-dashoffset .28s 1.35s cubic-bezier(.6,0,.4,1); stroke-dashoffset:0}
+.end-tag{font-size:11px; font-weight:900; letter-spacing:.16em; text-transform:uppercase; padding:4px 10px; border-radius:999px; border:1.5px solid currentColor; background:var(--paper,#fff)}
+.end-side.win .end-tag{background:#131313; color:#fff; border-color:#131313}
+.end-side.lose .end-tag{color:var(--bad,#a3202a)}
+.end-name{text-align:center; display:grid; gap:2px}
+.end-name span{font-size:11px; font-weight:800; letter-spacing:.14em; text-transform:uppercase; opacity:.6}
+.end-name b{font-size:clamp(18px,2.6vw,32px); font-weight:900; text-transform:uppercase; line-height:1}
+.end-btns{display:flex; flex-wrap:wrap; gap:10px; justify-content:center; opacity:0; transition:opacity .4s 1.2s}
+.end-screen.in .end-btns{opacity:1}
+.end-btns button{font:inherit; font-size:14px; font-weight:800; padding:11px 18px; border-radius:10px; border:2px solid currentColor; background:var(--paper,#fff); color:inherit; cursor:pointer; box-shadow:0 3px 0 currentColor}
+.end-btns button:active{transform:translateY(2px); box-shadow:0 1px 0 currentColor}
+.end-btns button.pri{background:#131313; color:#fff; border-color:#131313}
+.end-btns button.link{border:0; box-shadow:none; background:none; text-decoration:underline; text-underline-offset:3px; font-weight:700}
+@media (max-width:560px){ .end-duel{gap:12px} .end-pic{height:auto; width:38vw; max-height:34vh} .end-side.win .end-pic{width:44vw; height:auto; max-height:38vh} .end-screen::before{top:52%} .end-btns button{padding:10px 14px} }
+@media (prefers-reduced-motion:reduce){ .end-screen,.end-screen *{transition:none !important} }`;
+function showEndScreen(g){
+  if (!document.getElementById('end-css')){ const st=document.createElement('style'); st.id='end-css'; st.textContent=END_CSS; document.head.appendChild(st); }
+  const old=document.querySelector('.end-screen'); if (old) old.remove();
+  const me=g.players[0], cpu=g.players[1], w=g.winner, won=w===me;
+  const pic=p=>{ const P=(typeof PORTRAITS!=='undefined')&&PORTRAITS[artKey(p)]; return P?`<img src="${P.tall}" alt="${esc(p.name)}">`:`<span class="noart" aria-hidden="true">${initials(p.name)}</span>`; };
+  const X='<svg class="end-x" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M12 12 L88 88"/><path d="M88 12 L12 88"/></svg>';
+  const side=(p,who,c)=>{ const res=!w?'':p===w?'win':'lose';
+    return `<div class="end-side ${c} ${res}"><div class="end-pic">${pic(p)}${res==='lose'?X:''}</div>${res?`<span class="end-tag">${res==='win'?'Winner':'Defeated'}</span>`:''}<div class="end-name"><span>${who}</span><b>${esc(p.name)}</b></div></div>`; };
+  const why=((g.logs.filter(l=>l.cls==='win').pop()||{}).msg)||'';
+  const title=!w?'Game over':won?'You win':'You lose';
+  const el=document.createElement('div'); el.className='end-screen '+(!w?'draw':won?'win':'lose');
+  el.setAttribute('role','dialog'); el.setAttribute('aria-modal','true'); el.setAttribute('aria-label',title+(why?'. '+why:''));
+  el.innerHTML=`<h2 class="end-title"><b>${title}</b><span>${esc(why)}</span></h2><div class="end-duel">${side(me,'You','l')}${side(cpu,'Computer','r')}</div><div class="end-btns"><button class="pri" data-end="again">Rematch</button><button data-end="new">Choose new characters</button><button class="link" data-end="board">View final board</button></div>`;
+  document.body.appendChild(el); void el.offsetWidth; el.classList.add('in');
+  const close=then=>{ document.removeEventListener('keydown',onKey); el.classList.add('out'); el.classList.remove('in'); setTimeout(()=>{ el.remove(); if (then) then(); }, RMQ.matches?0:300); };
+  const onKey=e=>{ if (e.key==='Escape') close(); };
+  document.addEventListener('keydown',onKey);
+  el.addEventListener('click',e=>{ const b=e.target.closest('[data-end]'); if (!b) return; const a=b.dataset.end;
+    if (a==='again') close(()=>startGame(me.def.key,cpu.def.key));
+    else if (a==='new') close(()=>{ $('#table').hidden=true; $('#setup').hidden=false; UI.g=null; });
+    else close(); });
+  setTimeout(()=>{ const b=el.querySelector('.end-btns .pri'); if (b) b.focus({preventScroll:true}); }, RMQ.matches?0:400);
 }
 // ---------- phase announcements: a short card in the middle of the screen, no click needed ----------
 const PHASES={watchtower:['Watchtower','Recovery. Each player draws for their recovery ability.'],
