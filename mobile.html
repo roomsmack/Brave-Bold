@@ -153,6 +153,8 @@ button:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus
 .meter3 .tk{width:30px; height:30px}
 .slotph{width:30px; height:30px; border-radius:50%; border:1.5px dashed var(--line); flex:none}
 .side-me{position:relative; display:grid; grid-template-rows:auto auto auto minmax(0,1fr) auto; padding:14px 16px 0; min-height:0}
+/* fixed rows, so the bag sits at the bottom even while the bonus rows are empty */
+.side-me>.hd{grid-row:1} .side-me>.bonustrack{grid-row:2} .side-me>.bonusgain{grid-row:3} .side-me>.felt{grid-row:4} .side-me>.felt+div{grid-row:5}
 .side-me .hd{display:flex; justify-content:space-between; align-items:baseline; gap:10px}
 .felt{display:flex; flex-wrap:wrap; align-content:center; justify-content:center; gap:14px; padding:14px 8px; min-height:0; overflow:auto}
 .felt .tk{width:58px; height:58px; border-width:2px; box-shadow:inset 0 0 0 3px var(--face), inset 0 0 0 4.5px var(--rim), 0 3px 0 var(--disc-edge)}
