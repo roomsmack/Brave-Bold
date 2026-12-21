@@ -1505,6 +1505,10 @@ class Game {
     p.st.resPool=Math.max(0,r);
     this.log(`${p.name}'s resource pool: ${p.st.resPool}`,'pool');
   }
+  canMech(p){ return p.def.key==='lex' && !p.st.crisis && !this.T.onlyPurchased && this.canUse(p,'MechanoMen') && this.armoury.some(t=>t.k==='pu'); }
+  async mechTake(p,t){ /* Mechano-Men: take a Power-Up from the Armoury for free; the marker is removed from the game */
+    const i=this.armoury.indexOf(t); if (i<0 || t.k!=='pu') return false; await this.useMk(p,'MechanoMen'); p.mkGone=p.mkGone||{}; p.mkGone.MechanoMen=(p.mkGone.MechanoMen||0)+1;
+    delete t.arm; p.discard.push(t); if (this.armBag.length) this.armoury[i]=this.armBag.pop(); else this.armoury.splice(i,1); this.log(`${p.name} uses Mechano-Men to take ${tokName(t)} from the Armoury for free`,'gain'); return true; }
   cmCount(p,cls){ return this.buildItems(p,new Set()).filter(it=>it.c===cls && !(it.tok && it.tok.k==='cm')).length; }
   shopItems(p){
     const o=this.opp(p); const items=[];
@@ -1520,12 +1524,14 @@ class Game {
         const need=10-(p.draw.some(x=>x.t==='CMD')?3:0), have=this.cmCount(p,t.t);
         add('arm:'+t.id, tokName(t), 0, 'armoury',{tok:t, cmNeed:need, cmHave:have, cmCls:t.t}); return; }
       add('arm:'+t.id, tokName(t), t.k==='x2'?3:t.k==='pu'?4:10, 'armoury',{tok:t}); });
+    if (p.human && this.canMech(p)){ const seen=new Set(); this.armoury.forEach(t=>{ if (t.k==='pu' && !seen.has(tokKey(t))){ seen.add(tokKey(t)); add('mech:'+t.id, tokName(t), 0, 'mech', {tok:t, mech:true}); } }); } /* one button per Power-Up type */
     if (p.def.shopExtras) p.def.shopExtras(this,p).forEach(x=>items.push(x));
     if (o.def.oppShopExtras) o.def.oppShopExtras(this,o,p).forEach(x=>items.push(x));
     return items;
   }
   async resupply(p, limit){
     this.T.buying=true;
+    if (!p.human && this.canMech(p) && AI.decide(this,p,'react',{kind:'mechpu'})){ let t=null; for (const c of ['R','F','A','C']){ t=this.armoury.find(x=>x.k==='pu'&&x.t===c); if (t) break; } await this.mechTake(p, t||this.armoury.find(x=>x.k==='pu')); }
     const prBonus = p.draw.filter(t=>t.t==='R'&&t.k==='pu').length;
     let res=p.st.resPool;
     const bought=[];
@@ -1536,6 +1542,7 @@ class Game {
       const avail=items.filter(it=>{
         let cost=it.cost; const dupKey=it.src==='armoury'?'arm:'+tokKey(it.tok):it.key;
         const cnt=bought.filter(b=>b.dupKey===dupKey).length;
+        if (it.mech) return true;
         if (it.notToken) return cost<=res && (!it.once || !bought.some(b=>b.key===it.key));
         const extraSlot = bought.filter(b=>b.prSlot).length<prBonus;
         const maxCopies = p.st.copies?2:1;
@@ -1551,6 +1558,7 @@ class Game {
       const pick = await this.ask(p,'buy',{items:avail, blocked, res, bought, limit});
       if (!pick) break;
       const it=avail.find(x=>x.key===pick); if (!it) break;
+      if (it.mech){ await this.mechTake(p,it.tok); bought.push({key:it.key,dupKey:it.key,free:true,notToken:true}); this.upd(); continue; }
       const dupKey=it.src==='armoury'?'arm:'+tokKey(it.tok):it.key;
       let cost=it.cost; let prSlot=false;
       if (it.cmNeed){ const uc=new Set(bought.filter(b=>!b.notToken).map(b=>b.dupKey)).size; if (!bought.some(b=>b.dupKey===dupKey) && uc>=limit) prSlot=true; cost=0; }
@@ -1952,7 +1960,6 @@ const LEX = defaults({
     if (g.canUse(p,'UpperHand')) p.st.upperHandReady=true; },
   async watchEnd(g,p){ if (g.canUse(p,'UpperHand') && g.deck.length>=1){ const u=await g.ask(p,'react',{title:`Use Upper Hand? (current challenge: "${g.card.name}")`,kind:'upperhand'}); if (u){ await g.useMk(p,'UpperHand'); const top=g.deck.splice(0,2); const opts=[{id:'keep',label:`Keep "${g.card.name}"`},...top.map((c,i)=>({id:String(i),label:`"${c.name}": ${c.text}`}))]; const pick=await g.choose(p,'Upper Hand: choose the challenge card for this turn',opts); if (pick!=='keep'){ const nc=top[+pick]; g.cdiscard.push(...top.filter(c=>c!==nc)); g.log(`${p.name} replaces the challenge card`,'use'); g.deck.push(...g.cdiscard.filter(c=>c!==g.card)); g.cdiscard=[g.card]; g.rng.shuffle(g.deck); g.resetCardFlags(); await g.revealCard(nc); } else { g.cdiscard.push(...top); g.deck.push(...g.cdiscard.filter(c=>c!==g.card)); g.cdiscard=[g.card]; g.rng.shuffle(g.deck); } } } },
   rebalanceHook(g,p){ if (typeof LX_LITRELIC!=='undefined' && p.totTurn!==g.turn) return; const used=p.draw.filter(t=>t.t==='RL'&&g.isAllocated(p,t)); for (const t of used){ p.draw.splice(p.draw.indexOf(t),1); p.supply.RL++; } },
-  async combatOptions(g,p){ if (g.canUse(p,'MechanoMen') && g.armoury.some(t=>t.k==='pu') && !g.T.onlyPurchased){ const u=await g.ask(p,'react',{title:'Use Mechano-Men to take a Power-Up token from the Armoury for free (marker removed from game)?',kind:'mechpu'}); if (u){ await g.useMk(p,'MechanoMen'); p.mkGone=p.mkGone||{}; p.mkGone.MechanoMen=(p.mkGone.MechanoMen||0)+1; let i=-1; for (const c of ['R','F','A','C']){ i=g.armoury.findIndex(t=>t.k==='pu'&&t.t===c); if (i>=0) break; } if (i<0) i=g.armoury.findIndex(t=>t.k==='pu'); const t=g.armoury[i]; delete t.arm; p.discard.push(t); if (g.armBag.length) g.armoury[i]=g.armBag.pop(); else g.armoury.splice(i,1); g.log(`${p.name} acquires ${tokName(t)}`,'gain'); } } },
   challenges:[
     {key:'lx_1',name:'Resources',text:'Select 2 basic tokens from your arsenal and add them to your current draw.',prepStart:async g=>{ for (const p of g.players){ for (let i=0;i<2;i++){ const c=p.bag.filter(t=>BASIC.includes(t.t)&&t.k!=='pu'); if(!c.length) break; /* power-up tokens are not basic tokens */ const keys=[...new Set(c.map(tokKey))]; const pick=await g.choose(p,'Add a basic token from your arsenal to your current draw',keys.map(k=>({id:k,label:tokName(c.find(t=>tokKey(t)===k))}))); const t=p.bag.find(x=>tokKey(x)===pick); p.bag.splice(p.bag.indexOf(t),1); t.noBonus=true; p.draw.push(t); g.log(`${p.name} adds ${tokName(t)} to their current draw`,'gain'); } } }},
     {key:'lx_2',name:'Hostile Takeover',text:'If your opponent does not trigger a crisis this turn, Resource +2.',combatEnd:async g=>{ for (const p of g.players) if (!g.opp(p).st.crisis) p.st.resAdj+=2; }},
@@ -2881,7 +2888,7 @@ function rebalHtml(g,p,n){
     <p class="rbnote">You have <b>${n}</b> non-crisis tokens, so Rebalance needs <b>${need}</b> crisis. You hold ${cur} now. ${tip}</p></div>`;
 }
 function buyHtml(g,p,d){
-  const groups={supply:'Character supply',armoury:'Hall of Justice Armoury',undefined:'Other'};
+  const groups={supply:'Character supply',armoury:'Hall of Justice Armoury',mech:`Mechano-Men · free (${p.mk.MechanoMen||0} marker${(p.mk.MechanoMen||0)===1?'':'s'} left, removed from the game when used)`,undefined:'Other'};
   const by={}; d.items.forEach(it=>{ const k=it.src||'undefined'; (by[k]=by[k]||[]).push(it); });
   const uc=new Set(d.bought.filter(b=>!b.notToken).map(b=>b.dupKey)).size;
   const n=g.arsenalCount(p);
@@ -2889,7 +2896,7 @@ function buyHtml(g,p,d){
   return `<h3>${cr?'Crisis Resupply':'Resupply'}</h3>${cr?`<p class="warn">You triggered a crisis this turn, so you may buy up to ${d.limit} unique tokens. Rebalance and Reload as normal.</p>`:''}<div class="stat"><div><b>${d.res}</b><span>resources left</span></div><div><b>${uc+'/'+d.limit}</b><span>unique tokens bought</span></div><div><b>${n}</b><span>non-crisis tokens</span></div></div>
   ${p.st.resBonus?`<p class="muted">Includes +${p.st.resBonus} resource${p.st.resBonus===1?'':'s'} from your bonus table.</p>`:''}
   ${rebalHtml(g,p,n)}
-  ${Object.entries(by).map(([k,list])=>`<div class="sect">${groups[k]||'Other'}</div><div class="shop">${list.map(it=>{ const dl=bandShift(p,n,it); return `<button data-a="buy" data-v="${esc(it.key)}" class="${dl>0?'upband':dl<0?'downband':''}" title="${dl>0?'Buying this raises your crisis minimum at Rebalance':''}">${it.tok?chip(it.tok):(it.key.includes(':')||TNAME[it.key]?chip({t:it.key.split(':')[0],k:it.key.split(':')[1]||''}):'')}<span>${esc(it.label)}</span>${dl>0?'<em class="cx">+1 crisis</em>':dl<0?'<em class="cx">−1 crisis</em>':''}<b>${it.cmNeed?`${it.cmNeed} ${TNAME[it.cmCls]}`:it.cost}</b></button>`; }).join('')}</div>`).join('')}
+  ${Object.entries(by).map(([k,list])=>`<div class="sect">${groups[k]||'Other'}</div><div class="shop">${list.map(it=>{ const dl=bandShift(p,n,it); return `<button data-a="buy" data-v="${esc(it.key)}" class="${dl>0?'upband':dl<0?'downband':''}" title="${dl>0?'Buying this raises your crisis minimum at Rebalance':''}">${it.tok?chip(it.tok):(it.key.includes(':')||TNAME[it.key]?chip({t:it.key.split(':')[0],k:it.key.split(':')[1]||''}):'')}<span>${esc(it.label)}</span>${dl>0?'<em class="cx">+1 crisis</em>':dl<0?'<em class="cx">−1 crisis</em>':''}<b>${it.mech?'Free':it.cmNeed?`${it.cmNeed} ${TNAME[it.cmCls]}`:it.cost}</b></button>`; }).join('')}</div>`).join('')}
   ${d.blocked&&d.blocked.length?`<details class="blocked" ${d.items.length?'':'open'}><summary>${d.items.length?'Not available right now':'Nothing else is available'} (${d.blocked.length})</summary><div class="shop">${d.blocked.map(it=>`<button disabled title="${esc(it.why)}">${it.tok?chip(it.tok):''}<span>${esc(it.label)}</span><em>${esc(it.why)}</em></button>`).join('')}</div></details>`:''}
   <div class="btns"><button class="pri" data-a="buydone">Done buying</button></div>`;
 }
