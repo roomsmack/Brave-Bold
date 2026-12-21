@@ -109,6 +109,8 @@ button:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus
 .rec{display:flex; flex-wrap:wrap; gap:3px; align-items:center}
 .rlslot{border:1.5px dashed var(--ink); min-width:30px; min-height:30px; justify-content:center}
 .rlslot.on{border-style:solid; border-color:#5b3c88; background:#e6dcf2}
+.rltag{flex-basis:100%; font-size:12px; font-weight:700; color:#5b3c88}
+.rlwarn{margin:6px 0; padding:6px 10px; border-left:3px solid #5b3c88; background:#efe8f7; color:#3d2860; font-weight:600}
 .slot{display:inline-flex; align-items:center; gap:1px; padding:1px; border-radius:12px; background:var(--grey)}
 .or{font-size:11px; color:var(--muted); margin:0 1px}
 .dm{font-weight:900; display:inline-block; min-width:28px; height:28px; line-height:25px; text-align:center; border:1.5px solid var(--ink); border-radius:50%; font-size:13px}
@@ -2749,11 +2751,16 @@ function dmgLabel(p,a){ const v=a.dmgv; if (v===0) return '—'; return `<span c
 // Lex: tap a Combat, Resource, Agility or Focus slot of a ticked ability to pay it with a Relic instead
 function relicPick(g,p){ return p.def.key==='lex' && !g.T.noSub && p.draw.some(t=>t.t==='RL'); }
 function relicHint(g,p){ if (!relicPick(g,p)) return ''; const n=p.draw.filter(t=>t.t==='RL').length; return `<p class="muted">Relics in your draw: <b>${n}</b>. Tap a dashed slot on a ticked ability to pay it with a Relic; tap again to undo. Damaging abilities deal +2 per Relic.</p>`; }
+function relicFree(g,p){ if (!relicPick(g,p)) return 0; const sol=previewSol(g,p); if (!sol) return 0; return sol.items.filter((it,i)=>!sol.used[i]&&it.c==='RL').length; }
+function relicSlots(g,p,a,prm){ const rec=a.recipeFor?a.recipeFor(g,p,prm||{}):a.r; return rec.some(sl=>typeof sl==='string'&&BASIC.includes(sl)); }
+function relicUnusedLine(g,p,sel){ const n=relicFree(g,p); if (!n) return ''; const picked=sel.filter(x=>!x.isFin && relicSlots(g,p,x.abil,x.params)); if (!picked.length) return ''; const dmgAb=picked.some(x=>typeof x.abil.dmgv==='number'&&x.abil.dmgv>0);
+  return `<p class="rlwarn">${n} Relic${n===1?'':'s'} unused${dmgAb?` · +2 damage per Relic placed on a damaging ability`:''}</p>`; }
 function recipeCombat(g,p,r,on){ const a=r.a; const prm=on&&!r.fin?UI.cs.sel[a.id]||{}:(on?{}:{x:a.param?a.param.min:0}); const rec=a.recipeFor?a.recipeFor(g,p,prm):a.r;
   if (!on || r.fin || !relicPick(g,p)) return recipeHtml(rec);
-  const rl=prm.rl||[];
+  const rl=prm.rl||[]; const free=relicFree(g,p); const dmgAb=typeof a.dmgv==='number'&&a.dmgv>0;
+  const tag=(free && relicSlots(g,p,a,prm))?`<span class="rltag">Relic available: tap a slot${dmgAb?' for +2':' to pay with it'}</span>`:'';
   return rec.map((sl,j)=>{ if (typeof sl!=='string' || !BASIC.includes(sl)) return `<span class="slot">${slotHtml(sl)}</span>`; const isR=rl.includes(j);
-    return `<button class="slot rlslot${isR?' on':''}" data-a="rlt" data-v="${esc(a.id)}|${j}" aria-pressed="${isR}" title="${isR?`Paid with a Relic. Tap to pay with ${esc(TNAME[sl])} again`:`Tap to pay this ${esc(TNAME[sl])} with a Relic`}">${unitChip(isR?'RL':sl)}</button>`; }).join(''); }
+    return `<button class="slot rlslot${isR?' on':''}" data-a="rlt" data-v="${esc(a.id)}|${j}" aria-pressed="${isR}" title="${isR?`Paid with a Relic. Tap to pay with ${esc(TNAME[sl])} again`:`Tap to pay this ${esc(TNAME[sl])} with a Relic`}">${unitChip(isR?'RL':sl)}</button>`; }).join('')+tag; }
 function previewSol(g,p){ const sel=csSel(g,p); return g.solve(p,sel); }
 function csSel(g,p){ const d=UI.pending.data; const sel=[]; for (const [id,params] of Object.entries(UI.cs.sel)){ const a=d.abilities.find(x=>x.id===id); if (a) sel.push({abil:a,params}); } if (UI.cs.fin && d.finisher) sel.push({abil:d.finisher,params:{},isFin:true}); return sel; }
 
@@ -2811,11 +2818,11 @@ function combatHtml(g,p,d){
   const lasso = p.st.lassoed? `<p class="warn">Lasso of Truth: only ${esc((d.abilities.find(a=>a.id===p.st.lassoed)||{}).name||'')} may deal damage this turn.</p>`:'';
   const limit = (p.st.limitOne? `<p class="warn">Crisis turn: you may activate one ability.</p>`:'') + relicHint(g,p);
   if ($('#playarea')){ const picked=rows.filter(isOn); return `<h3>Combat</h3><p class="muted">Tick the abilities to activate on your board, on the left. Tokens are allocated for you, and the ones used dim on the table.</p>${lasso}${limit}
-  ${picked.length?`<div class="chips">${picked.map(r=>`<span class="bd first">${esc(r.a.name)}</span>`).join('')}</div>`:''}<p class="info">${info}</p><div class="btns"><button class="pri" data-a="cok" ${ok?'':'disabled'}>${sel.length?'Activate':'Activate nothing'}</button></div>`; }
+  ${picked.length?`<div class="chips">${picked.map(r=>`<span class="bd first">${esc(r.a.name)}</span>`).join('')}</div>`:''}<p class="info">${info}</p>${relicUnusedLine(g,p,sel)}<div class="btns"><button class="pri" data-a="cok" ${ok?'':'disabled'}>${sel.length?'Activate':'Activate nothing'}</button></div>`; }
   return `<h3>Combat — activate abilities</h3><p class="muted">Tick abilities to activate. Tokens are allocated automatically; used tokens dim in your draw.</p>${lasso}${limit}
   <div class="abl">${rows.map(r=>{ const on=isOn(r), can=canAdd(r); const pr=r.a.param&&on?`<span class="stepper sm"><button data-a="pm" data-v="${r.a.id}">−</button><b>${UI.cs.sel[r.a.id].x}</b><button data-a="pp" data-v="${r.a.id}">+</button><em>${esc(r.a.param.label)}</em></span>`:'';
     return `<div class="ab ${on?'on':''} ${can?'':'no'} ${r.fin?'fin':''}"><button class="abb" data-a="${r.fin?'tfin':'tab'}" data-v="${r.a.id}" ${(!can&&!on)?'disabled':''} aria-pressed="${on}"><span class="ck">${on?'✓':''}</span><span class="abn">${r.fin?'Finisher: ':''}${esc(r.a.name)}</span><span class="abd">${dmgLabel(p,r.a)}</span></button><div class="rec">${recipeCombat(g,p,r,on)}</div>${r.a.text?`<div class="abt">${esc(r.a.text)}</div>`:''}${pr}</div>`; }).join('')}</div>
-  <p class="info">${info}</p><div class="btns"><button class="pri" data-a="cok" ${ok?'':'disabled'}>${sel.length?'Activate':'Activate nothing'}</button></div>`;
+  <p class="info">${info}</p>${relicUnusedLine(g,p,sel)}<div class="btns"><button class="pri" data-a="cok" ${ok?'':'disabled'}>${sel.length?'Activate':'Activate nothing'}</button></div>`;
 }
 // ---------- Clayface's modified Combat Phase: one step at a time ----------
 function exLogHtml(g){ const L=(g.T.exLog||[]); if (!L.length) return '';
@@ -2836,7 +2843,7 @@ function exchangeHtml(g,p,d){
     : `<button class="pri" data-a="cok" ${picked&&ok?'':'disabled'}>${picked?`${X.role==='respond'?'Respond':'Attack'} with ${esc(picked.a.name)}`:X.role==='respond'?'Pick a response':'Pick an ability'}</button>${X.must?'':`<button data-a="cpass">${X.role==='respond'?"Don't respond":'Stop attacking'}</button>`}`;
   const imit = (X.imit&&X.imit.length)? `<div class="sect">Uncanny Imitation <span class="muted">· free, doesn't use your ${X.role==='respond'?'response':'attack'}</span></div><div class="btns">${X.imit.map(c=>`<button data-a="imit" data-v="${c.i}">Imitate ${esc(c.label)}</button>`).join('')}</div>`:'';
   const list = onTable? '' : `<div class="abl">${rows.map(r=>{ const on=isOn(r), can=canAdd(r); return `<div class="ab ${on?'on':''} ${can?'':'no'} ${r.fin?'fin':''}"><button class="abb" data-a="${r.fin?'tfin':'tab'}" data-v="${r.a.id}" ${(!can&&!on)?'disabled':''} aria-pressed="${on}"><span class="ck">${on?'✓':''}</span><span class="abn">${r.fin?'Finisher: ':''}${esc(r.a.name)}</span><span>${dmgLabel(p,r.a)}</span></button><div class="rec">${recipeCombat(g,p,r,on)}</div></div>`; }).join('')}</div>`;
-  return `<div class="exhd"><span class="lab">Clayface combat</span><button class="linkbtn" data-a="clayrules">Rules</button></div><h3>${step}</h3><div class="btns">${btn}</div><p>${explain}</p>${p.st.lassoed?`<p class="warn">Lasso of Truth: you may only use ${esc((d.abilities.find(a=>a.id===p.st.lassoed)||{}).name||'the named ability')} or Uncanny Imitation.</p>`:''}
+  return `<div class="exhd"><span class="lab">Clayface combat</span><button class="linkbtn" data-a="clayrules">Rules</button></div><h3>${step}</h3>${relicUnusedLine(g,p,sel)}<div class="btns">${btn}</div><p>${explain}</p>${p.st.lassoed?`<p class="warn">Lasso of Truth: you may only use ${esc((d.abilities.find(a=>a.id===p.st.lassoed)||{}).name||'the named ability')} or Uncanny Imitation.</p>`:''}
     ${relicHint(g,p)}${list}${imit}${exLogHtml(g)}`;
 }
 const CLAY_RULES=(x)=>`<div class="crisisx clayx"><div class="cxdiscs">${x.disc||''}</div>
