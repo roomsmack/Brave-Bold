@@ -1516,8 +1516,10 @@ class Game {
     for (const p of crisis){
       this.log(`${p.name} resolves the crisis`,'crisis');
       const o=this.opp(p);
-      let dmg=0; p.draw.forEach(t=>{ if (t.t==='C') dmg+= (t.k==='x2'?2:1); });
-      dmg += p.st.bonusUnits.filter(b=>b.c==='C').length + (p.st.dmgBonus||0);
+      let dmg=0;
+      if (p.st.limitOne && p.st.sol) dmg=this.unusedCombatUnits(p); /* Loyal Companion / Lois: Combat spent on the one ability doesn't also deal 1 */
+      else { p.draw.forEach(t=>{ if (t.t==='C') dmg+= (t.k==='x2'?2:1); }); dmg += p.st.bonusUnits.filter(b=>b.c==='C').length; }
+      dmg += (p.st.dmgBonus||0);
       if (p.st.limitOne && p.st.comps) dmg += p.st.comps.reduce((s,c)=>s+c.amt,0);
       if (dmg>0 && !o.defeated){ await this.damage(p,o,dmg,{label:'crisis damage',isPool:true}); if (this.over) return; }
       this.calcResPool(p, true);
