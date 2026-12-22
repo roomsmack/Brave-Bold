@@ -28,12 +28,12 @@ button:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus
 
 /* ---------- header ---------- */
 .top{display:flex; align-items:center; gap:10px 22px; margin:0 0 12px; flex-wrap:wrap}
-.brand{font-size:22px; font-weight:900; text-transform:uppercase; letter-spacing:.01em; white-space:nowrap}
+.brand{color:var(--onbg,var(--ink)); font-size:22px; font-weight:900; text-transform:uppercase; letter-spacing:.01em; white-space:nowrap}
 .brand i{font-style:normal; font-weight:400}
-.hstat{display:flex; align-items:center; gap:10px; font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:.08em; white-space:nowrap}
-.hstat .ph{background:var(--ink); color:var(--paper); border-radius:4px; padding:2px 8px}
-.hstat .dot{width:3px; height:3px; border-radius:50%; background:var(--muted)}
-#hdr-deck{color:var(--muted)}
+.hstat{color:var(--onbg,var(--ink)); display:flex; align-items:center; gap:10px; font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:.08em; white-space:nowrap}
+.hstat .ph{background:var(--acc,var(--ink)); color:var(--onacc,var(--paper)); box-shadow:0 0 0 1px var(--onbg2,transparent); border-radius:4px; padding:2px 8px}
+.hstat .dot{width:3px; height:3px; border-radius:50%; background:var(--onbg2,var(--muted))}
+#hdr-deck{color:var(--onbg2,var(--muted))}
 #card{flex:1 1 320px; min-width:0; display:flex; gap:0; background:var(--paper); border:1.5px solid var(--ink); border-radius:8px; overflow:hidden; cursor:pointer}
 #card:empty{display:none}
 #card::before{content:""; flex:none; width:14px; background:var(--hatch); border-right:1.5px solid var(--ink)}
@@ -181,7 +181,7 @@ button:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus
 .bag .mouth{position:absolute; left:50%; top:40px; width:1px; height:1px}
 .bagface{position:absolute; left:0; right:0; top:92px; display:grid; justify-items:center; gap:7px}
 .bagcount{font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:.1em; background:var(--paper); border-radius:3px; padding:0 5px}
-.drawbtn{min-width:104px; border:0; border-radius:999px; background:var(--ink); color:var(--paper); font-weight:900; font-size:15px; letter-spacing:.16em; text-transform:uppercase; padding:9px 18px; box-shadow:0 2px 0 rgba(0,0,0,.25)}
+.drawbtn{min-width:104px; border:0; border-radius:999px; background:var(--acc,var(--ink)); color:var(--onacc,var(--paper)); font-weight:900; font-size:15px; letter-spacing:.16em; text-transform:uppercase; padding:9px 18px; box-shadow:0 2px 0 rgba(0,0,0,.25)}
 .drawbtn:hover:not(:disabled){transform:translateY(-1px)}
 .drawbtn:active:not(:disabled){transform:translateY(1px); box-shadow:none}
 .drawbtn:disabled{background:var(--grey); color:var(--muted); box-shadow:none; cursor:default}
@@ -201,7 +201,7 @@ button:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus
 .btns.col{flex-direction:column}
 .btns button,.shop button,.tkbtn{border:1px solid var(--line); background:var(--paper); border-radius:6px; padding:7px 12px; text-align:left}
 .btns button:hover:not(:disabled),.shop button:hover:not(:disabled),.tkbtn:hover{border-color:var(--ink)}
-.btns button.pri{background:var(--ink); color:var(--paper); border-color:var(--ink); font-weight:800; text-transform:uppercase; letter-spacing:.08em; font-size:12.5px}
+.btns button.pri{background:var(--acc,var(--ink)); color:var(--onacc,var(--paper)); border-color:var(--acc,var(--ink)); font-weight:800; text-transform:uppercase; letter-spacing:.08em; font-size:12.5px}
 .btns button.on,.tkbtn.on{background:var(--sel); border-color:var(--ink); box-shadow:inset 0 0 0 1px var(--ink)}
 button:disabled{opacity:.45; cursor:not-allowed}
 .stat{display:grid; grid-template-columns:repeat(3,1fr); gap:6px}
@@ -448,7 +448,7 @@ body{padding:0; font-size:15px; overscroll-behavior:none}
 .sh-head{display:flex; align-items:center; gap:6px; padding:0 max(10px,env(safe-area-inset-right)) 0 max(10px,env(safe-area-inset-left))}
 .sh-tabs{flex:1; display:flex; gap:4px; min-width:0}
 .sh-tabs button{flex:1; min-height:38px; border:1px solid var(--line); background:var(--paper); border-radius:8px; font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:.06em; position:relative}
-.sh-tabs button[aria-selected="true"]{background:var(--ink); color:var(--paper); border-color:var(--ink)}
+.sh-tabs button[aria-selected="true"]{background:var(--acc,var(--ink)); color:var(--onacc,var(--paper)); border-color:var(--acc,var(--ink))}
 .sh-tabs button.due::after{content:""; position:absolute; top:5px; right:6px; width:8px; height:8px; border-radius:50%; background:var(--bad); box-shadow:0 0 0 2px var(--paper)}
 .sh-tog{width:44px; height:38px; border:1px solid var(--line); background:var(--paper); border-radius:8px; display:inline-flex; align-items:center; justify-content:center; flex:none}
 .sh-tog svg{transition:transform .3s} .sheet.open .sh-tog svg{transform:rotate(180deg)}
@@ -2452,7 +2452,17 @@ function startGame(meKey, cpuKey, seed){
   $('#setup').hidden=true; closeModal();
   showMatchup(me,cpu).then(()=>beginGame(me,cpu,seed));
 }
+const THEME={ /* character colors: page background, accent */
+  superman:['#0047AB','#C8102E'], batman:['#4A4E54','#1A1A1D'], ww:['#B81D24','#D4AF37'], flash:['#D31126','#FFCC00'], supergirl:['#0052A5','#D2202F'],
+  lobo:['#E6E6E6','#1C1C1E'], lex:['#6A2C91','#39A845'], clayface:['#6E472B','#A6754B'], darkseid:['#5A5F66','#1E3A5F'], cheetah:['#D99B26','#3E2712']};
+function themeLum(hex){ const n=parseInt(hex.slice(1),16), ch=[n>>16&255,n>>8&255,n&255].map(v=>{ v/=255; return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4); }); return .2126*ch[0]+.7152*ch[1]+.0722*ch[2]; }
+function themeOn(hex){ const L=themeLum(hex), w=1.05/(L+.05), k=(L+.05)/(themeLum('#131313')+.05); return w>=k?'#ffffff':'#131313'; } /* whichever text color reads better on it */
+function applyTheme(key){ const t=THEME[key], r=document.documentElement.style;
+  if (!t){ ['--bg','--onbg','--onbg2','--acc','--onacc'].forEach(v=>r.removeProperty(v)); return; }
+  const on=themeOn(t[0]); r.setProperty('--bg',t[0]); r.setProperty('--onbg',on); r.setProperty('--onbg2',on==='#ffffff'?'rgba(255,255,255,.75)':'rgba(19,19,19,.68)');
+  r.setProperty('--acc',t[1]); r.setProperty('--onacc',themeOn(t[1])); }
 function beginGame(me, cpu, seed){
+  applyTheme(me&&me.key);
   $('#setup').hidden=true; $('#table').hidden=false; $('#log').innerHTML=''; UI.logCount=0;
   UI.refKey=null; UI.endShown=false; UI.endFast=false; UI.readySet=null; UI.feedSeen=0; UI.phaseKey=null; UI.phQ=[]; UI.formView={};
   ['#mydraw','#mymeter','#oppdraw','#oppmeter','#mybonus'].forEach(s=>{ const e=$(s); if (e) e.innerHTML=''; });
@@ -3191,7 +3201,7 @@ function setupScreen(){
   const okKey=k=>CHARS.some(c=>c.key===k); const dflt=CHARS[0].key;
   $('#me-sel').value=(pref&&okKey(pref.me))?pref.me:dflt; $('#cpu-sel').value=(pref&&(pref.cpu==='random'||okKey(pref.cpu)))?pref.cpu:'random';
   const card=()=>{ const c=CHARS.find(x=>x.key===$('#me-sel').value); $('#me-info').innerHTML=`<div class="pn" style="color:${c.color}">${esc(c.name)}</div><div class="pt">${esc(c.title)} · ${c.hp} health</div><div class="startbag">${Object.entries(c.start).map(([t,n])=>`${n}× ${chip({t,k:BASIC.includes(t)?'x1':''},{owner:c.key})}`).join(' ')}</div>`; };
-  $('#me-sel').addEventListener('change',card); card();
+  $('#me-sel').addEventListener('change',()=>{ card(); applyTheme($('#me-sel').value); }); card(); applyTheme($('#me-sel').value);
   $('#start').addEventListener('click',()=>{ const me=$('#me-sel').value; let cpu=$('#cpu-sel').value; try{ localStorage.setItem('bb-pick',JSON.stringify({me,cpu})); }catch(e){} if (cpu==='random'){ const pool=CHARS.filter(c=>c.key!==me); cpu=pool[Math.floor(Math.random()*pool.length)].key; } startGame(me,cpu); });
 }
 document.addEventListener('keydown', e=>{ if (e.key==='Escape' && UI.modal) { closeModal(); return; }
