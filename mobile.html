@@ -663,15 +663,16 @@ class Game {
 
   // ---------- markers ----------
   mkMax(p,m){ return Math.max(0,((p.def.markers||{})[m]||0) - ((p.mkGone||{})[m]||0)); }
-  gain(p,m,n){ n=n||1; if (m==='Wrath' && p.def.key==='ww' && (p.wrathUses||0)>=1) return; const before=p.mk[m]||0; p.mk[m]=Math.min(this.mkMax(p,m), before+n); if(p.mk[m]>before) this.log(`${p.name} gains ${p.mk[m]-before} ${m}`,'gain'); }
+  mkName(m){ return MK_NAME[m]||String(m).replace(/([a-z])([A-Z])/g,'$1 $2'); } /* card names for the feed */
+  gain(p,m,n){ n=n||1; if (m==='Wrath' && p.def.key==='ww' && (p.wrathUses||0)>=1) return; const before=p.mk[m]||0; p.mk[m]=Math.min(this.mkMax(p,m), before+n); if(p.mk[m]>before) this.log(`${p.name} gains ${p.mk[m]-before>1?(p.mk[m]-before)+' ':''}${this.mkName(m)}`,'gain'); }
   canUse(p,m){ return (p.mk[m]||0)>0 && !this.T.noSpecials && !(p.st.crisis && p.def.key==='clayface'); }
   async useMk(p,m,label){ // returns true if used (respecting Tiara)
     if (!this.canUse(p,m)) return false;
     if (p.def.upgrades && p.st.upgrades && p.st.upgrades.includes('tiara') && !p.st.tiaraUsed && p.mk[m]>0) {
-      const keep = await this.yesno(p, `Use Tiara of Themyscira to keep the ${m} marker?`);
-      if (keep){ p.st.tiaraUsed=true; this.log(`${p.name} uses Tiara of Themyscira — ${m} marker stays`,'gain'); this.T.specialUses[p.idx]++; return true; }
+      const keep = await this.yesno(p, `Use Tiara of Themyscira to keep the ${this.mkName(m)} marker?`);
+      if (keep){ p.st.tiaraUsed=true; this.log(`${p.name} uses Tiara of Themyscira — ${this.mkName(m)} marker stays`,'gain'); this.T.specialUses[p.idx]++; return true; }
     }
-    p.mk[m]--; this.T.specialUses[p.idx]++; this.log(`${p.name} uses ${m}${label?': '+label:''}`,'use'); return true;
+    p.mk[m]--; this.T.specialUses[p.idx]++; this.log(`${p.name} uses ${this.mkName(m)}${label?': '+label:''}`,'use'); return true;
   }
   async targetedSpecial(user, target, m, label){ // special that targets the opponent
     if (!this.canUse(user,m)) return false;
@@ -999,7 +1000,7 @@ class Game {
     if (p.def.onCrisis) { const avoided = await p.def.onCrisis(this,p,tok); if (avoided) return; }
     if (this.canUse(p,'DestinyShift') && this.crisisCount(p)>=2){
       const u=await this.ask(p,'react',{title:`Use Destiny Shift to return this ${tokName(tok)} to your bag?`,kind:'destiny'});
-      if (u){ await this.useMk(p,'DestinyShift'); p.meter.splice(p.meter.indexOf(tok),1); p.bag.push(tok); p.st.crisisDrawn=Math.max(0,p.st.crisisDrawn-crisisVal(tok)); this.log(`${p.name} returns the crisis token with Destiny Shift`,'use'); return; } }
+      if (u){ await this.useMk(p,'DestinyShift'); p.meter.splice(p.meter.indexOf(tok),1); p.bag.push(tok); this.log(`${p.name} returns the crisis token with Destiny Shift`,'use'); /* removed from the meter, but it was still drawn (Wrath, Supergirl count draws) */ return; } }
     if (this.canUse(p,'PredatoryForm') || (p.def.key==='clayface' && p.draw.filter(t=>t.t==='M'||t.t==='SI').length>=2 && (p.mk.PredatoryForm||0)>0)){
       if (this.crisisCount(p)>=3 && this.canUse(p,'PredatoryForm')){ const pair=p.draw.filter(t=>(t.t==='M'||t.t==='SI')).slice(0,2);
         if (pair.length===2){ const u=await this.ask(p,'react',{title:'Use Predatory Form (discard 2 Mass of Clay/Structural Integrity) to return this crisis token?',kind:'predatory'});
@@ -1008,7 +1009,7 @@ class Game {
     // Superman card S1
     if (this.card && this.card.key==='su_1' && !p.st.crisisRedrawUsed && tok.t==='X'){
       const u=await this.ask(p,'react',{title:'Challenge card: return this crisis token to your bag and redraw?',kind:'s1'});
-      if (u){ p.st.crisisRedrawUsed=true; p.meter.splice(p.meter.indexOf(tok),1); p.bag.push(tok); this.log(`${p.name} returns the crisis token (challenge card)`,'use'); return; } }
+      if (u){ p.st.crisisRedrawUsed=true; p.meter.splice(p.meter.indexOf(tok),1); p.bag.push(tok); p.st.crisisDrawn=Math.max(0,p.st.crisisDrawn-crisisVal(tok)); /* a redraw: as if never drawn */ this.log(`${p.name} returns the crisis token (challenge card)`,'use'); return; } }
     // opponent may help/hinder: Darkseid destiny shift on opponent (rarely). Clayface predatory on opponent - skip
   }
   async triggerCrisis(p){
@@ -1165,8 +1166,9 @@ class Game {
       if (!boom && this.canUse(p,'Subversion')){ const cand=o.draw.filter(t=>!this.isAllocated(o,t)); const own=p.human?p.draw.filter(t=>!this.isAllocated(p,t)):[];
         if (cand.length||own.length){ const opts=[...new Set(cand.map(tokKey))].map(k=>({id:k,label:`Remove ${o.name}'s ${tokName(cand.find(t=>tokKey(t)===k))}`})).concat([...new Set(own.map(tokKey))].map(k=>({id:'self:'+k,label:`Remove your own ${tokName(own.find(t=>tokKey(t)===k))}`}))); /* any player's draw, your own included (FAQ) */
           const u=await this.ask(p,'react',{title:'Use Subversion?',kind:'subversion',options:opts});
-          if (u && String(u).startsWith('self:')){ await this.useMk(p,'Subversion'); const t=p.draw.find(x=>tokKey(x)===u.slice(5)); p.draw.splice(p.draw.indexOf(t),1); p.discard.push(t); this.log(`${p.name} discards their own ${tokName(t)} with Subversion`,'use'); }
-          else if (u && await this.targetedSpecial(p,o,'Subversion')){ const t=o.draw.find(x=>tokKey(x)===u); o.draw.splice(o.draw.indexOf(t),1); o.discard.push(t); this.log(`${o.name}'s ${tokName(t)} is discarded`,'use'); } } }
+          const st=u&&String(u).startsWith('self:')?p.draw.find(x=>tokKey(x)===String(u).slice(5)&&!this.isAllocated(p,x)):null, ot=u&&!st?o.draw.find(x=>tokKey(x)===u&&!this.isAllocated(o,x)):null;
+          if (st){ await this.useMk(p,'Subversion'); p.draw.splice(p.draw.indexOf(st),1); p.discard.push(st); this.log(`${p.name} discards their own ${tokName(st)} with Subversion`,'use'); }
+          else if (ot && await this.targetedSpecial(p,o,'Subversion')){ o.draw.splice(o.draw.indexOf(ot),1); o.discard.push(ot); this.log(`${o.name}'s ${tokName(ot)} is discarded`,'use'); } } }
     }
     // bonuses
     for (const p of this.order()) if (!p.defeated) await this.applyBonuses(p);
@@ -1539,7 +1541,7 @@ class Game {
     if (p.def.key==='superman' && this.canUse(p,'SolarRecharge') && p.hp<p.maxHp) a.push({id:'solar',label:'Solar Recharge: recover 3'});
     if (this.canUse(p,'DestinyShift') && !p.st.crisis && p.meter.length && !(this.card&&this.card.key==='ds_1')) a.push({id:'destiny',label:'Destiny Shift: return a crisis token from your meter to your bag'});
     if (this.canUse(p,'PredatoryForm') && !p.st.crisis && p.meter.length && p.draw.filter(t=>(t.t==='M'||t.t==='SI')&&!this.isAllocated(p,t)).length>=2 && !(this.card&&this.card.key==='ds_1')) a.push({id:'predatory',label:'Predatory Form: discard 2 clay tokens to return a crisis token from your meter to your bag'});
-    if (this.canUse(p,'Subversion') && !(this.card&&this.card.key==='ds_1') && (this.opp(p).draw.length || p.draw.length)) a.push({id:'subversion',label:'Subversion: discard a token from a current draw'});
+    if (this.canUse(p,'Subversion') && !(this.card&&this.card.key==='ds_1') && (this.opp(p).draw.some(t=>!this.isAllocated(this.opp(p),t)) || p.draw.some(t=>!this.isAllocated(p,t)))) a.push({id:'subversion',label:'Subversion: discard a token from a current draw'});
     if (this.canSfClear(p)) a.push({id:'sfclear',label:'Speedforce: spend 2 to return a crisis token from your meter to your bag'});
     return a; }
   canSfClear(p){ return p.def.key==='flash' && !p.st.crisis && !(this.card&&this.card.key==='ds_1') && p.meter.length>0 && p.draw.filter(t=>t.t==='SF'&&!this.isAllocated(p,t)).length>=2; } /* 2 Speedforce: remove a crisis token already on the meter (FAQ) */
@@ -1552,8 +1554,9 @@ class Game {
     if (id==='subversion' && this.canUse(p,'Subversion')){ const o=this.opp(p); const cand=o.draw.filter(t=>!this.isAllocated(o,t)), own=p.draw.filter(t=>!this.isAllocated(p,t)); /* any time after a token is drawn (FAQ) */
       const opts=[...new Set(cand.map(tokKey))].map(k=>({id:k,label:`Remove ${o.name}'s ${tokName(cand.find(t=>tokKey(t)===k))}`})).concat([...new Set(own.map(tokKey))].map(k=>({id:'self:'+k,label:`Remove your own ${tokName(own.find(t=>tokKey(t)===k))}`})));
       const u=opts.length?await this.choose(p,'Subversion: discard which token?',opts,{optional:true}):null;
-      if (u && String(u).startsWith('self:')){ await this.useMk(p,'Subversion'); const t=p.draw.find(x=>tokKey(x)===u.slice(5)); p.draw.splice(p.draw.indexOf(t),1); p.discard.push(t); this.log(`${p.name} discards their own ${tokName(t)} with Subversion`,'use'); }
-      else if (u && await this.targetedSpecial(p,o,'Subversion')){ const t=o.draw.find(x=>tokKey(x)===u); o.draw.splice(o.draw.indexOf(t),1); o.discard.push(t); this.log(`${o.name}'s ${tokName(t)} is discarded`,'use'); } }
+      const st=u&&String(u).startsWith('self:')?p.draw.find(x=>tokKey(x)===String(u).slice(5)&&!this.isAllocated(p,x)):null, ot=u&&!st?o.draw.find(x=>tokKey(x)===u&&!this.isAllocated(o,x)):null;
+      if (st){ await this.useMk(p,'Subversion'); p.draw.splice(p.draw.indexOf(st),1); p.discard.push(st); this.log(`${p.name} discards their own ${tokName(st)} with Subversion`,'use'); }
+      else if (ot && await this.targetedSpecial(p,o,'Subversion')){ o.draw.splice(o.draw.indexOf(ot),1); o.discard.push(ot); this.log(`${o.name}'s ${tokName(ot)} is discarded`,'use'); } }
     if (id==='predatory' && this.canUse(p,'PredatoryForm') && p.meter.length){ const pool=p.draw.filter(t=>(t.t==='M'||t.t==='SI')&&!this.isAllocated(p,t)); if (pool.length>=2){ await this.useMk(p,'PredatoryForm'); for (const t of pool.slice(0,2)){ p.draw.splice(p.draw.indexOf(t),1); p.discard.push(t); } const x=p.meter.find(t=>t.t==='X')||p.meter[0]; p.meter.splice(p.meter.indexOf(x),1); p.bag.push(x); this.shuffleBag(p); this.log(`${p.name} discards 2 clay tokens to return ${tokName(x)} to the bag (Predatory Form)`,'use'); } }
     if (id==='destiny' && this.canUse(p,'DestinyShift') && p.meter.length){ await this.useMk(p,'DestinyShift'); const x=p.meter.find(t=>t.t==='X')||p.meter[0]; p.meter.splice(p.meter.indexOf(x),1); p.bag.push(x); this.shuffleBag(p); this.log(`${p.name} returns ${tokName(x)} from the crisis meter to the bag (Destiny Shift)`,'use'); }
     if (id==='solar' && this.canUse(p,'SolarRecharge')){ await this.useMk(p,'SolarRecharge'); this.heal(p,3,'Solar Recharge'); }
@@ -1671,6 +1674,7 @@ function bonusText(b){ if(!b) return ''; const n={res:'Resource',heal:'Recover',
 // ================= Characters =================
 'use strict';
 const ALT_CR_F=[['Cr'],['F']];
+const MK_NAME={DarkKnight:'Dark Knight',ExplosiveBatarang:'Explosive Batarang',Strategist:'Strategist',SuperStrength:'Super Strength',Flight:'Flight',SolarRecharge:'Solar Recharge',HeightenedSenses:'Heightened Senses',Lasso:'Lasso of Truth',Bracelets:'Bracelets of Submission',Wrath:'Wrath of the Amazon',OneStepAhead:'One Step Ahead',HitFirst:'Hit First',Forensic:'Forensic Analysis',CaseReopened:'Case Reopened',ControlledRage:'Controlled Rage',RelentlessFury:'Relentless Fury',LastDaughter:'Last Daughter',LoyalCompanion:'Loyal Companion',CloseDistance:'Close the Distance',NoEscape:'No Escape',ScentOfBlood:'Scent of Blood',TooFast:'Too Fast To Pin Down',Manipulation:'Manipulation',Subversion:'Subversion',DestinyShift:'Destiny Shift',MasterOfFate:'Master of Fate',UpperHand:'Upper Hand',MechanoMen:'Mechano-Men',Totality:'The Totality',LivingClay:'Living Clay',PredatoryForm:'Predatory Form',Uncanny:'Uncanny Imitation',MainMan:'The Main Man',NoLooseEnds:'No Loose Ends',DoubleOrNothing:'Double or Nothing',Czarnian:'Czarnian Regeneration'};
 function A_(id,name,r,o){ return Object.assign({id,name,r},o||{}); }
 // push an ability damage component (applies generic per-ability modifiers)
 function dmg(g,p,s,amt,o){
@@ -2180,7 +2184,8 @@ const AI = {
       case 'subversion': { const opts=d.options||[]; const pref=['Cr','C:x2','R:x2','A:x2','SH','C:x1']; for (const k of pref){ const x=opts.find(o=>o.id===k); if (x) return x.id; } return opts.length?opts[0].id:null; }
       case 'hs_dmg': if (GUIDED() && typeof HS_OLD==='undefined') return o.hp<=4; return (p.mk.HeightenedSenses||0)>=2;
       case 'toofast': return (d.amt||0)>=7;
-      case 'forensic': case 'case': case 'mof': case 'osa': case 'nle': case 'upperhand': return false;
+      case 'mof': { const r=p.draw.reduce((s,t)=>s+(t.t==='R'?(t.k==='x2'?2:1):0),0)+(p.st.resBonus||0)+(p.st.resAbil||0)+(p.st.resAdj||0)+((g.T&&g.T.cardRes)||0); return r>=4; } /* reshape the Armoury when it can afford what it picks (x2 tokens cost 3) */
+      case 'forensic': case 'case': case 'osa': case 'nle': case 'upperhand': return false;
       case 'mainman': return typeof LO_NOREM==='undefined' && !!AI.loboRemovePick(g,p);
       case 'cleanup': return typeof LO_NOREM==='undefined' && typeof LO_NOCLEAN==='undefined' && !!AI.loboRemovePick(g,p);
       case 'mechpu': if (typeof LX_NOMECH!=='undefined') return false; if (typeof MECH_GUIDE!=='undefined') return p.hp>=30 || (p.mk.MechanoMen||0)>=2;
@@ -2480,7 +2485,7 @@ function panel(g,p,isMe){
   const bu=(p.st.bonusUnits||[]).map(b=>unitChip(b.c)).join('');
   const tbl=p.def.bonusFor(g,p);
   const bonus=Object.keys(tbl).map(Number).sort((a,b)=>a-b).map(th=>`<span class="bn ${p.st.bonusReached&&p.st.bonusReached.includes(th)?'on':''}"><b>${th}</b>${esc(bonusText(tbl[th]))}</span>`).join('');
-  const mks=Object.entries(p.mk).filter(([m,n])=>n>0).map(([m,n])=>`<button class="mk" data-info="mk:${m}">${esc(m.replace(/([a-z])([A-Z])/g,'$1 $2'))}${n>1?` ×${n}`:''}</button>`).join('') || '<span class="muted">none</span>';
+  const mks=Object.entries(p.mk).filter(([m,n])=>n>0).map(([m,n])=>`<button class="mk" data-info="mk:${m}">${esc(MK_NAME[m]||m.replace(/([a-z])([A-Z])/g,'$1 $2'))}${n>1?` ×${n}`:''}</button>`).join('') || '<span class="muted">none</span>';
   const ex=[];
   if (p.def.key==='batman') ex.push(`<div class="kv"><span>Gadgets</span><span>${isMe? ((p.cards||[]).map(c=>`<button class="mk" data-info="g:${c.id}">${esc(c.name)}</button>`).join(' ')||'none') : (p.cards||[]).length+' in hand'}</span></div>`);
   if (p.def.key==='ww' && p.st.upgrades) ex.push(`<div class="kv"><span>Upgrades</span><span>${p.st.upgrades.map(u=>`<button class="mk" data-info="up:${u}">${esc(WW_UP[u])}</button>`).join(' ')}</span></div>`);
