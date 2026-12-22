@@ -709,6 +709,7 @@ class Game {
   applyHp(att, def, amt, o){
     o=o||{};
     if (def.down||def.defeated) return 0;
+    if (this.T.clashHit && att && amt>0) this.T.clashHit[att.idx]+=amt; /* for the damage popup */
     let dealt=0;
     // Lobo Czarnian
     if (def.def.key==='lobo' && (def.mk.Czarnian||0)>0 && def.hp-amt<=1 && !this.T.noSpecials){
@@ -1064,15 +1065,18 @@ class Game {
     for (const p of this.order()) if (!p.defeated && !p.st.crisis && p.st.chosen.some(s=>s.abil.cf)) this.applyCF(p);
     // defender-side pool modifiers (Too Fast)
     for (const p of this.order()){ const o=this.opp(p); if (p.defeated||p.st.crisis||o.defeated) continue; if (o.def.poolDefense) await o.def.poolDefense(this,o,p); }
-    /* damage popup: both sides' final damage, shown to the person before it is dealt */
-    { const me=this.players.find(x=>x.human); if (me && this.ui && !this.over){ const sides=this.players.map(p=>this.clashSide(p)); if (sides.some(x=>x.total>0)) await this.ask(me,'clash',{sides, order:this.order()}); } }
+    /* damage popup: shown to the person once defenses are chosen and the damage has landed */
+    const clashMe=this.players.find(x=>x.human), clashPlan=(clashMe && this.ui)? this.players.map(p=>this.clashSide(p)) : null; this.T.clashHit=[0,0];
     // resolve damage in player order
     for (const p of this.order()){
       if (p.defeated || p.st.crisis || this.over) continue;
       const o=this.opp(p); if (o.defeated) continue;
       await this.resolveAttacks(p,o);
-      if (this.over) return;
+      if (this.over) break;
     }
+    const clashHit=this.T.clashHit; this.T.clashHit=null;
+    if (clashPlan && clashPlan.some(x=>x.total>0)){ clashPlan.forEach(x=>{ x.dealt=clashHit[x.p.idx]||0; x.hpNow=x.p.hp; }); await this.ask(clashMe,'clash',{sides:clashPlan, order:this.order()}); }
+    if (this.over) return;
     }
     // end of combat
     for (const p of this.order()) if (!p.defeated && !p.st.crisis){ this.computeUnused(p); }
@@ -1305,7 +1309,7 @@ class Game {
     this.log(`Cosmic Foresight sets ${p.name}'s damage pool to ${tgt} (matching ${o.name})`,'pool');
   }
   clashSide(p){ /* what p is about to deal this Combat: damage pool, separate attacks and finisher */
-    const o=this.opp(p); const s={p, total:0, parts:[], crisis:!!p.st.crisis, out:!!p.defeated};
+    const o=this.opp(p); const s={p, total:0, parts:[], crisis:!!p.st.crisis, out:!!p.defeated, hp:p.hp, max:p.maxHp};
     if (p.defeated || p.st.crisis || !o || o.defeated) return s;
     const pool=p.st.pool, pt=pool?(pool.halved!==undefined?pool.halved:pool.total):0;
     if (pt>0) s.parts.push(['Damage pool',pt]);
@@ -2321,7 +2325,7 @@ function beginGame(me, cpu, seed){
 function render(){
   const g=UI.g; if (!g) return;
   const me=g.players[0], cpu=g.players[1];
-  if (g.over && !UI.endShown){ UI.endShown=true; setTimeout(()=>{ if (UI.g===g) showEndScreen(g); }, RMQ.matches?200:1100); }
+  if (g.over && !UI.endShown && !(UI.pending && UI.pending.type==='clash')){ UI.endShown=true; setTimeout(()=>{ if (UI.g!==g) return; if (UI.pending && UI.pending.type==='clash'){ UI.endShown=false; return; } /* knockout blow still on the damage popup: show the end screen after it closes */ showEndScreen(g); }, RMQ.matches?200:1100); }
   $('#hdr-turn').textContent=`Turn ${g.turn}`;
   $('#hdr-phase').textContent={setup:'Setup',watchtower:'Watchtower',prep:'Preparation',combat:'Combat',power:'Power-Up'}[g.phase]||g.phase;
   $('#hdr-deck').textContent=`${g.deck?g.deck.length:0} left`;
@@ -2498,6 +2502,14 @@ const CLASH_CSS=`.clash{position:fixed; inset:0; z-index:45; display:grid; place
 .cl-pic img{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:center 18%}
 .cl-pic .noart{position:absolute; inset:0; display:grid; place-items:center; font-weight:900; font-size:40px}
 .cl-pic .cl-flash{position:absolute; inset:0; background:#d7261e; opacity:0; mix-blend-mode:multiply; pointer-events:none}
+.cl-hp{position:absolute; left:0; right:0; height:18px; background:#131313; z-index:2; overflow:hidden}
+.cl-top .cl-hp{bottom:0; border-top:2px solid #131313} .cl-bot .cl-hp{top:0; border-bottom:2px solid #131313}
+.cl-hp i{position:absolute; left:0; top:0; bottom:0}
+.cl-hpg{background:#f3d250; transition:width .55s ease}
+.cl-hpf{background:#2e9e58; transition:width .22s ease-out, background-color .2s}
+.cl-hp.low .cl-hpf{background:#d7261e}
+.cl-hp span{position:absolute; right:7px; top:0; bottom:0; display:flex; align-items:center; color:#fff; font-size:11px; font-weight:800; letter-spacing:.03em; font-variant-numeric:tabular-nums; text-shadow:0 1px 1px #000}
+.cl-top .cl-name{bottom:18px}
 .cl-name{position:absolute; left:0; right:0; bottom:0; padding:18px 10px 8px; background:linear-gradient(transparent,rgba(0,0,0,.78)); color:#fff; line-height:1.1}
 .cl-name span{display:block; font-size:11px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; opacity:.85}
 .cl-name b{font-size:clamp(15px,2.6vh,20px); font-weight:900; text-transform:uppercase; letter-spacing:.02em}
@@ -2666,23 +2678,31 @@ function openClash(g,pd){ /* damage popup: computer on top, you below; each bang
   const old=document.querySelector('.clash'); if (old) old.remove();
   const me=pd.p, cpu=g.opp(me), sides=pd.data.sides||[], S=p=>sides.find(x=>x.p===p)||{total:0,parts:[]};
   const pic=p=>{ const P=(typeof PORTRAITS!=='undefined')&&PORTRAITS[artKey(p)]; return P?`<img src="${P.tall}" alt="${esc(p.name)}">`:`<span class="noart" aria-hidden="true">${initials(p.name)}</span>`; };
+  const bar=p=>{ const s=S(p), mx=s.max||p.maxHp||1, hp=Math.max(0,s.hp!=null?s.hp:p.hp), pc=Math.max(0,Math.min(100,hp/mx*100));
+    return `<div class="cl-hp${pc<=30?' low':''}" data-hp="${hp}" data-max="${mx}" role="img" aria-label="${esc(p.name)} health ${hp} of ${mx}"><i class="cl-hpg" style="width:${pc}%"></i><i class="cl-hpf" style="width:${pc}%"></i><span>${hp} / ${mx}</span></div>`; };
+  const hitBar=(pic,hpNow)=>{ const b=pic&&pic.querySelector('.cl-hp'); if (!b) return; const mx=+b.dataset.max, from=+b.dataset.hp, to=Math.max(0,Math.min(from,hpNow)), pc=to/mx*100; b.dataset.hp=to; /* drop to the health actually left */
+    b.querySelector('.cl-hpf').style.width=pc+'%'; b.classList.toggle('low',pc<=30); b.setAttribute('aria-label',b.getAttribute('aria-label').replace(/\d+ of/,to+' of'));
+    setTimeout(()=>{ const gh=b.querySelector('.cl-hpg'); if (gh) gh.style.width=pc+'%'; },380);
+    const sp=b.querySelector('span'), t0=performance.now(), tick=()=>{ const k=Math.min(1,(performance.now()-t0)/450); sp.textContent=`${Math.round(from+(to-from)*k)} / ${mx}`; if (k<1 && b.isConnected) requestAnimationFrame(tick); }; tick(); };
   const half=(p,pos)=>{ const s=S(p);
-    const hit=s.total>0?`<div class="cl-bang" role="img" aria-label="${esc(p.name)} deals ${s.total} damage">${clashBang()}<b>${s.total}</b></div>${s.parts.length>1?`<div class="cl-parts">${s.parts.map(([n,v])=>`${esc(n)} ${v}`).join(' · ')}</div>`:''}`
-      :`<div class="cl-none">${s.crisis?'Crisis: no attack':'No damage'}</div>`;
-    return `<div class="cl-half cl-${pos}"><div class="cl-pic">${pic(p)}<i class="cl-flash"></i><div class="cl-name"><span>${p===me?'You':'Computer'}</span><b>${esc(p.name)}</b></div></div><div class="cl-hit">${hit}</div></div>`; };
+    const d=s.dealt||0, saved=Math.max(0,(s.total||0)-d);
+    const note=saved?`<div class="cl-parts">${s.total} incoming, ${saved} prevented</div>`:(s.parts.length>1?`<div class="cl-parts">${s.parts.map(([n,v])=>`${esc(n)} ${v}`).join(' · ')}</div>`:'');
+    const hit=d>0?`<div class="cl-bang" role="img" aria-label="${esc(p.name)} deals ${d} damage">${clashBang()}<b>${d}</b></div>${note}`
+      :`<div class="cl-none">${s.crisis?'Crisis: no attack':s.total>0?'Blocked':'No damage'}</div>${s.total>0?note:''}`;
+    return `<div class="cl-half cl-${pos}"><div class="cl-pic">${pic(p)}<i class="cl-flash"></i>${bar(p)}<div class="cl-name"><span>${p===me?'You':'Computer'}</span><b>${esc(p.name)}</b></div></div><div class="cl-hit">${hit}</div></div>`; };
   const anim=!RMQ.matches && typeof Element!=='undefined' && Element.prototype.animate;
   const el=document.createElement('div'); el.className='clash'+(anim?' anim':''); el.setAttribute('role','dialog'); el.setAttribute('aria-label','Damage');
-  el.innerHTML=`<div class="cl-card">${half(cpu,'top')}<div class="cl-mid"><span class="cl-lbl">Damage<small>before defenses</small></span><div class="btns cl-go"><button class="pri" id="clashgo">Continue</button></div></div>${half(me,'bot')}</div>`;
+  el.innerHTML=`<div class="cl-card">${half(cpu,'top')}<div class="cl-mid"><span class="cl-lbl">Damage<small>after defenses</small></span><div class="btns cl-go"><button class="pri" id="clashgo">Continue</button></div></div>${half(me,'bot')}</div>`;
   document.body.appendChild(el); requestAnimationFrame(()=>el.classList.add('on'));
   const showGo=()=>{ if (!el.isConnected) return; el.classList.add('done'); const b=$('#clashgo'); if (b) b.focus(); };
   el.tabIndex=-1; el.focus(); el.addEventListener('keydown',e=>{ if (e.key==='Escape') clashGo(); });
   clearTimeout(UI.clashTimer); UI.clashTimer=setTimeout(()=>{ if (UI.pending===pd) clashGo(); }, 60000);
-  if (!anim){ showGo(); return; }
+  if (!anim){ for (const p of [me,cpu]){ const s=S(p); if (s.dealt>0) hitBar(el.querySelector(`.cl-${p===me?'top':'bot'} .cl-pic`),S(p===me?cpu:me).hpNow); } showGo(); return; }
   const wait=ms=>new Promise(r=>setTimeout(r,ms));
   (async()=>{ await wait(250);
     el.querySelectorAll('.cl-bang').forEach((bg,i)=>bg.animate([{opacity:0,transform:'scale(.2) rotate(-25deg)'},{opacity:1,transform:'scale(1.15) rotate(5deg)',offset:.7},{opacity:1,transform:'scale(1) rotate(0deg)'}],{duration:380,delay:i*120,easing:'ease-out',fill:'forwards'}));
     await wait(900); const backs=[];
-    for (const p of (pd.data.order||[me,cpu])){ if (!el.isConnected) return; const s=S(p); if (!(s.total>0)) continue;
+    for (const p of (pd.data.order||[me,cpu])){ if (!el.isConnected) return; const s=S(p); if (!(s.dealt>0)) continue;
       const pos=p===me?'bot':'top', tpos=pos==='bot'?'top':'bot';
       const bang=el.querySelector(`.cl-${pos} .cl-bang`), tp=el.querySelector(`.cl-${tpos} .cl-pic`); if (!bang||!tp) continue;
       if (!el.isConnected) return;
@@ -2690,6 +2710,7 @@ function openClash(g,pd){ /* damage popup: computer on top, you below; each bang
       const dx=(t.left+t.width/2)-(a.left+a.width/2), dy=(t.top+t.height/2)-(a.top+a.height/2), k=.82, tilt=pos==='bot'?-8:8;
       await bang.animate([{opacity:1,transform:'translate(0,0) scale(1) rotate(0deg)'},{opacity:1,transform:`translate(${-dx*.06}px,${-dy*.08}px) scale(1.06) rotate(${-tilt/2}deg)`,offset:.35},{opacity:1,transform:`translate(${dx*k}px,${dy*k}px) scale(.92) rotate(${tilt}deg)`}],{duration:340,easing:'cubic-bezier(.55,0,.85,.35)',fill:'forwards'}).finished.catch(()=>{});
       if (!el.isConnected) return;
+      hitBar(tp,S(p===me?cpu:me).hpNow);
       tp.animate([{transform:'translate(0,0)'},{transform:`translate(-9px,${pos==='bot'?-5:5}px) rotate(-1.5deg)`},{transform:'translate(8px,0) rotate(1deg)'},{transform:'translate(-5px,0)'},{transform:'translate(3px,0)'},{transform:'translate(0,0)'}],{duration:420,easing:'ease-out'});
       const fl=tp.querySelector('.cl-flash'); if (fl) fl.animate([{opacity:0},{opacity:.6,offset:.15},{opacity:.25}],{duration:500,easing:'ease-out',fill:'forwards'});
       await wait(120);
