@@ -2580,6 +2580,11 @@ const END_CSS=`.end-screen{position:fixed; inset:0; z-index:50; display:grid; gr
 .end-name b{font-size:clamp(18px,2.6vw,32px); font-weight:900; text-transform:uppercase; line-height:1}
 .end-btns{display:flex; flex-wrap:wrap; gap:10px; justify-content:center; opacity:0; transition:opacity .4s 1.2s}
 .end-screen.in .end-btns{opacity:1}
+.end-csv{display:flex; flex-direction:column; align-items:center; gap:4px; margin-top:12px; opacity:0; transition:opacity .4s 1.2s}
+.end-screen.in .end-csv{opacity:1}
+.end-csv button{font:inherit; font-size:12px; font-weight:700; padding:5px 12px; border-radius:8px; border:1.5px solid currentColor; background:transparent; color:inherit; cursor:pointer; opacity:.85}
+.end-csv button:hover{opacity:1}
+.end-csvmsg{font-size:11px; opacity:.8; min-height:1em}
 .end-btns button{font:inherit; font-size:14px; font-weight:800; padding:11px 18px; border-radius:10px; border:2px solid currentColor; background:var(--paper,#fff); color:inherit; cursor:pointer; box-shadow:0 3px 0 currentColor}
 .end-btns button:active{transform:translateY(2px); box-shadow:0 1px 0 currentColor}
 .end-btns button.pri{background:#131313; color:#fff; border-color:#131313}
@@ -2598,12 +2603,13 @@ function showEndScreen(g){
   const title=!w?'Game over':won?'You win':'You lose';
   const el=document.createElement('div'); el.className='end-screen '+(!w?'draw':won?'win':'lose');
   el.setAttribute('role','dialog'); el.setAttribute('aria-modal','true'); el.setAttribute('aria-label',title+(why?'. '+why:''));
-  el.innerHTML=`<h2 class="end-title"><b>${title}</b><span>${esc(why)}</span></h2><div class="end-duel">${side(me,'You','l')}${side(cpu,'Computer','r')}</div><div class="end-btns"><button class="pri" data-end="again">Rematch</button><button data-end="new">Choose new characters</button><button class="link" data-end="board">View final board</button></div>`;
+  el.innerHTML=`<h2 class="end-title"><b>${title}</b><span>${esc(why)}</span></h2><div class="end-duel">${side(me,'You','l')}${side(cpu,'Computer','r')}</div><div class="end-btns"><button class="pri" data-end="again">Rematch</button><button data-end="new">Choose new characters</button><button class="link" data-end="board">View final board</button></div><div class="end-csv"><button type="button" data-end="csv">Export Game as CSV</button><span class="end-csvmsg" role="status"></span></div>`;
   document.body.appendChild(el); void el.offsetWidth; el.classList.add('in');
   const close=then=>{ document.removeEventListener('keydown',onKey); el.classList.add('out'); el.classList.remove('in'); setTimeout(()=>{ el.remove(); if (then) then(); }, RMQ.matches?0:300); };
   const onKey=e=>{ if (e.key==='Escape') close(); };
   document.addEventListener('keydown',onKey);
   el.addEventListener('click',e=>{ const b=e.target.closest('[data-end]'); if (!b) return; const a=b.dataset.end;
+    if (a==='csv'){ feedCsvDownload(el.querySelector('.end-csvmsg')); return; }
     if (a==='again') close(()=>startGame(me.def.key,cpu.def.key));
     else if (a==='new') close(()=>{ $('#table').hidden=true; $('#setup').hidden=false; UI.g=null; });
     else close(); });
@@ -2835,8 +2841,23 @@ function feedText(g){
   let t=-1; for (const l of g.logs){ if (l.t!==t){ t=l.t; L.push(''); L.push(`== Turn ${t} ==`); } L.push(`[${l.cls||'info'}] ${l.msg}`); }
   return L.join('\n');
 }
+function feedCsv(g){ /* one row per feed entry; quoted cells, formula-safe for spreadsheets */
+  const cell=v=>{ let x=String(v==null?'':v); if (/^[=+\-@\t\r]/.test(x)) x="'"+x; return '"'+x.replace(/"/g,'""')+'"'; };
+  const names=g.players.map(p=>p.name).sort((a,b)=>b.length-a.length);
+  const who=m=>names.find(n=>m.startsWith(n))||'';
+  const rows=[['Turn','Entry','Category','Player','Event']];
+  g.logs.forEach((l,i)=>rows.push([l.t,i+1,l.cls||'info',who(l.msg),l.msg]));
+  return '\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')+'\r\n'; }
+function feedFileName(g,ext){ return `brave-bold-feed-${g.players.map(p=>p.def.key).join('-vs-')}-turn${g.turn}.${ext}`; }
+async function saveFile(filename,data,type){ /* returns a short status line */
+  let dl=null; try{ if (window.claude && window.claude.use) dl=await window.claude.use('downloads'); }catch(e){ dl=null; }
+  if (dl){ try{ await dl.save({filename,data}); return 'Saved.'; }catch(e){ return 'Download was declined or blocked.'; } }
+  try{ const blob=new Blob([data],{type}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+    a.download=filename; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },500); return 'Downloaded. If nothing appeared, it was blocked here.'; }
+  catch(e){ return 'Download blocked here.'; } }
+async function feedCsvDownload(msgEl){ const g=UI.g; if (!g) return; const r=await saveFile(feedFileName(g,'csv'),feedCsv(g),'text/csv;charset=utf-8'); if (msgEl) msgEl.textContent=r; }
 function exportFeed(){ const g=UI.g; if (!g) return; const txt=feedText(g);
-  openModal('Export game feed', `<p class="muted">Copy the feed, or download it as a text file. Download asks you to confirm the save. If it is declined or blocked, Copy always works.</p><textarea id="feedtxt" readonly style="width:100%;height:46vh;font:12px/1.4 ui-monospace,Menlo,monospace">${esc(txt)}</textarea><div class="btns" style="margin-top:8px"><button class="pri" id="feedcopy">Copy feed</button><button id="feeddl">Download .txt</button><span id="feedmsg" class="muted" style="margin-left:8px"></span></div>`,'feed'); }
+  openModal('Export game feed', `<p class="muted">Copy the feed, or download it as a text file or a .csv spreadsheet. Download asks you to confirm the save. If it is declined or blocked, Copy always works.</p><textarea id="feedtxt" readonly style="width:100%;height:46vh;font:12px/1.4 ui-monospace,Menlo,monospace">${esc(txt)}</textarea><div class="btns" style="margin-top:8px"><button class="pri" id="feedcopy">Copy feed</button><button id="feeddl">Download .txt</button><button id="feedcsv">Download .csv</button><span id="feedmsg" class="muted" style="margin-left:8px"></span></div>`,'feed'); }
 function feedCopy(){ const ta=$('#feedtxt'); const msg=$('#feedmsg'); const done=()=>{ msg.textContent='Copied.'; };
   try{ navigator.clipboard.writeText(ta.value).then(done,()=>{ ta.select(); try{ document.execCommand('copy'); done(); }catch(e){ msg.textContent='Select the text and copy it manually.'; } }); }
   catch(e){ ta.select(); try{ document.execCommand('copy'); done(); }catch(e2){ msg.textContent='Select the text and copy it manually.'; } } }
@@ -3089,6 +3110,7 @@ document.addEventListener('click', e=>{
   if (e.target.closest('#armbtn') && UI.g){ openModal('Hall of Justice Armoury', armouryHtml(UI.g), 'arm'); return; }
   if (e.target.closest('#feedcopy')){ feedCopy(); return; }
   if (e.target.closest('#feeddl')){ feedDownload(); return; }
+  if (e.target.closest('#feedcsv')){ feedCsvDownload($('#feedmsg')); return; }
   if (e.target.closest('#drawbtn')){ if (UI.pending && UI.pending.type==='draw') bagDraw(); return; }
   if (e.target.closest('#stopbtn')){ if (UI.pending && UI.pending.type==='draw') UI.resolve(false); return; }
   if (e.target.closest('#arsbtn') && UI.g){ const me=UI.g.players[0]; UI.ctx=me.def.key; openModal(me.name+' arsenal', arsenalHtml(UI.g,me)); return; }
