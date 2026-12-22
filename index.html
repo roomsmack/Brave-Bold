@@ -2906,6 +2906,10 @@ function combatRows(g,p,d,sel){
   const canAdd=r=>{ if (isOn(r)) return true; if (d.exchange && p.st.lassoed && !r.fin && r.a.id!==p.st.lassoed && (r.a.plusOf||r.a.id)!==p.st.lassoed) return false; const s=sel.slice(); if (r.a.grp && sel.some(x=>x.abil.grp===r.a.grp)) return false; s.push({abil:r.a,params:r.a.param?{x:r.a.param.min}:{},isFin:r.fin}); return !!g.solve(p,s); };
   return {rows,isOn,canAdd};
 }
+function clayFinLater(g,p,d){ /* Clayface Combat: the finishing move comes after the exchange; show it greyed so players know where it is */
+  if (!d.exchange || d.exchange.role==='finisher' || p.st.crisis) return '';
+  const fin=p.def.finisherFor?p.def.finisherFor(g,p):p.def.finisher; if (!fin) return '';
+  return `<div class="finlab">Finishing move</div><div class="br no later"><button class="abb" disabled aria-disabled="true"><span class="ck"></span><span class="brn">${esc(fin.name)}</span></button><div class="rec">${recipeCombat(g,p,{a:fin,fin:true},false)}</div><div class="brd">${dmgLabel(p,fin)}</div><div class="brt"><b>Available after the exchange.</b> Once all attacks and responses are done, you can trigger it if you can still pay for it.</div></div>`; }
 // Left panel ability list. Outside Combat, abilities you can already pay for lift out as white cards.
 // In Combat the same list becomes the selector, so the abilities are only shown once.
 function myAbilities(g,p){
@@ -2914,7 +2918,7 @@ function myAbilities(g,p){
     const d=pd.data, sel=csSel(g,p); const {rows,isOn,canAdd}=combatRows(g,p,d,sel);
     return rows.map(r=>{ const on=isOn(r), can=canAdd(r);
       const pr=r.a.param&&on?`<span class="stepper sm"><button data-a="pm" data-v="${r.a.id}">−</button><b>${UI.cs.sel[r.a.id].x}</b><button data-a="pp" data-v="${r.a.id}">+</button><em>${esc(r.a.param.label)}</em></span>`:'';
-      return `${r.fin?'<div class="finlab">Finishing move</div>':''}<div class="br ${on?'on ready':can?'ready':'no'}" data-rk="${esc(r.a.id)}"><button class="abb" data-a="${r.fin?'tfin':'tab'}" data-v="${r.a.id}" ${(!can&&!on)?'disabled':''} aria-pressed="${on}"><span class="ck">${on?'✓':''}</span><span class="brn">${esc(r.a.name)}</span></button><div class="rec">${recipeCombat(g,p,r,on)}</div><div class="brd">${dmgLabel(p,r.a)}</div>${r.a.text?`<div class="brt">${esc(r.a.text)}</div>`:''}${pr}</div>`; }).join('');
+      return `${r.fin?'<div class="finlab">Finishing move</div>':''}<div class="br ${on?'on ready':can?'ready':'no'}" data-rk="${esc(r.a.id)}"><button class="abb" data-a="${r.fin?'tfin':'tab'}" data-v="${r.a.id}" ${(!can&&!on)?'disabled':''} aria-pressed="${on}"><span class="ck">${on?'✓':''}</span><span class="brn">${esc(r.a.name)}</span></button><div class="rec">${recipeCombat(g,p,r,on)}</div><div class="brd">${dmgLabel(p,r.a)}</div>${r.a.text?`<div class="brt">${esc(r.a.text)}</div>`:''}${pr}</div>`; }).join('')+clayFinLater(g,p,d);
   }
   return boardRef(g,p,!p.st.crisis);
 }
