@@ -717,15 +717,25 @@ class Game {
   async revealCard(card){
     this.card=card; this.cdiscard.unshift(card); this.T.card=card;
     this.log(`Challenge card: "${card.name}" — ${card.text}`,'card');
-    if (card.onReveal) await card.onReveal(this);
+    if (card.onReveal){ const snap=this.players.map(p=>({hp:p.hp,toks:new Set(this.allTokens(p)),tempInjured:p.st.tempInjured,named:p.st.named})); const first=this.first;
+      await card.onReveal(this);
+      this.revealJournal={card,first,players:this.players.map((p,i)=>{ const now=this.allTokens(p); return {hp:p.hp-snap[i].hp, added:now.filter(t=>!snap[i].toks.has(t)), removed:[...snap[i].toks].filter(t=>!now.includes(t)), tempInjured:snap[i].tempInjured, named:snap[i].named}; })}; } /* lets Upper Hand undo what this reveal did (FAQ) */
+    else this.revealJournal=null;
   }
+  undoReveal(card){ const j=this.revealJournal; if (!j || j.card!==card) return; this.revealJournal=null; /* Upper Hand: the replaced card's advantages are reversed */
+    this.players.forEach((p,i)=>{ const d=j.players[i];
+      if (d.hp>0) p.hp=Math.max(1,p.hp-d.hp); else if (d.hp<0) p.hp=Math.min(p.maxHp,p.hp-d.hp);
+      for (const t of d.added){ if (this.removeTok(p,t)) this.returnToSupply(p,t); }
+      for (const t of d.removed){ const k=tokKey(t); if (t.tmp || (p.supply[k]||0)>0 || t.t==='X'){ if (!t.tmp && p.supply[k]>0) p.supply[k]--; p.bag.push(t); } }
+      p.st.tempInjured=d.tempInjured; p.st.named=d.named; if (d.added.length||d.removed.length) this.shuffleBag(p); });
+    this.first=j.first; this.log(`The effects of "${card.name}" are reversed`,'info'); }
 
   resetTurn(){
     this.T = {card:this.card, specialUses:[0,0], noSpecials:false, noSub:false, noPrevent:false, allIndef:false, onlyPurchased:false,
       buying:false, armouryBought:false, dmgTaken:[0,0], firstAbil:[null,null] };
     for (const p of this.players){ p.st.crisis=false; p.st.stopped=false; p.st.shakenHit=false; p.st.ncDrawn=0; p.st.drawnCount=0; p.st.crisisDrawn=0; p.st.bonusReached=[];
       p.st.resPool=0; p.st.resAdj=0; p.st.chosen=[]; p.st.gadgetsPlayed=0; p.st.damagedBy=[]; p.st.unusedCount=0; p.st.usedAll=false; p.st.peeked=false;
-      p.st.extraBuys=0; p.st.buyLimit=3; p.st.lassoed=null; p.st.bracelets=false; p.st.manip=false; p.st.bonusUnits=[]; p.st.healBonus=0; p.st.dmgBonus=0;
+      p.st.extraBuys=0; p.st.buyLimit=3; p.st.lassoed=null; p.st.lassoSpent=false; p.st.bracelets=false; p.st.manip=false; p.st.bonusUnits=[]; p.st.healBonus=0; p.st.dmgBonus=0;
       p.st.tempInjured=false; p.st.removedThisTurn=[]; p.st.copies=false; p.st.sfSpent=0; p.st.allocMap=null; p.st.pool=null; p.st.sepAttacks=[]; p.st.finisher=null; p.st.relentless=false;
       p.st.hitFirst=null; p.st.lastDaughter=null; p.st.comps=[]; p.st.resAbil=0; p.st.allIndefSelf=false; p.st.extraCrisisRebal=0; p.st.discountOne=0; p.st.crisisRedrawUsed=false; }
   }
@@ -741,7 +751,7 @@ class Game {
       await this.preparation(); if (this.over) break;
       await this.combat(); if (this.over) break;
       await this.powerUp(); if (this.over) break;
-      this.endTurn(); if (this.over) break;
+      await this.endTurn(); if (this.over) break;
       this.turn++;
       if (this.turn>60){ this.endGame(null,'Turn limit'); }
     }
@@ -814,7 +824,7 @@ class Game {
       while (this.canUse(att,'HeightenedSenses')){ const u=await this.ask(att,'react',{title:`Use Heightened Senses to add 1 damage to this ${label} (${amt} damage)?`,kind:'hs_dmg',amt}); if (!u) break; await this.useMk(att,'HeightenedSenses'); amt++; this.log(`${att.name} adds 1 damage with Heightened Senses`,'use'); } }
     // defenses
     let preventable = !this.T.noPrevent && o.preventable!==false;
-    if (preventable && att && att!==def && o.allowDefense!==false){
+    if (preventable && ((att && att!==def) || o.fromCard) && o.allowDefense!==false){ /* challenge-card damage can be defended too, e.g. Smoke Pellet (FAQ) */
       const opts = this.defenseOptions(def, indef, Object.assign({amt},o));
       if (opts.length){
         const pick = await this.ask(def,'defend',{amt, indef, label, att, options:opts, isPool:!!o.isPool});
@@ -828,6 +838,7 @@ class Game {
     if (amt<=0) return 0;
     return this.applyHp(att, def, amt, o);
   }
+  async cardDamage(p,amt,label){ if (p.down) return this.applyHp(null,p,amt,{label}); return this.damage(null,p,amt,{label,fromCard:true}); } /* damage dealt by a challenge card */
   applyHp(att, def, amt, o){
     o=o||{};
     if (def.down||def.defeated) return 0;
@@ -1248,20 +1259,22 @@ class Game {
     let extra=false;
     for (let guard=0; guard<4; guard++){
       if (!this.exLeft(p)) return null;
-      const choices=this.exChoices(p), imit=this.imitCands(p);
+      const lassoDone=p.st.lassoed && p.st.lassoSpent; /* Lasso vs Clayface: the named ability OR one imitation, once (FAQ) */
+      const choices=lassoDone?[]:this.exChoices(p), imit=lassoDone?[]:this.imitCands(p);
+      if (lassoDone){ this.log(`${p.name} is under the Lasso and has already used his one ability this turn`,'info'); return null; }
       if (!choices.length && !imit.length){ if (role!=='respond'||guard===0) this.log(`${p.name} can't pay for any ability${role==='respond'?' to respond':''}`,'info'); return null; }
       const o=this.opp(p);
       const res=await this.ask(p,'combat',{abilities:p.def.abilitiesFor(this,p), finisher:null, exchange:{role, n:this.T.exN, must:role==='open'&&choices.length>0, imit:imit.map((c,i)=>{ const e=this.imitFx(c.a); return {i,label:`${c.a.name} (${[e.dmg?e.dmg+(e.indef?' indefensible':''):'',e.heal?'recover '+e.heal:''].filter(Boolean).join(', ')})`,dmg:e.dmg,heal:e.heal}; }), lastTaken:p.st.justTaken||0, opp:o.name}});
       if (res && res.imit!==undefined && res.imit!==null && imit[res.imit]){ // Uncanny Imitation: free, not an attack or response
         const c=imit[res.imit]; await this.useMk(p,'Uncanny'); this.spend(p,c.sol);
         this.log(`${p.name} uses Uncanny Imitation: ${c.a.name}`,'act');
-        await this.imitApply(p,c.a); await this.exFlush(); if (this.over) return null; continue; }
+        if (p.st.lassoed) p.st.lassoSpent=true; await this.imitApply(p,c.a); await this.exFlush(); if (this.over) return null; continue; }
       let s=(res&&res.sel||[]).slice(0,1).map(x=>({abil:p.def.abilitiesFor(this,p).find(a=>a.id===x.id), params:x.params||{}})).filter(x=>x.abil)[0];
       if (!s && role==='open' && choices.length){ const a=choices.sort((x,y)=>(+y.dmgv||0)-(+x.dmgv||0))[0]; s={abil:a,params:a.param?{x:a.param.min}:{}}; }
       if (!s){ this.log(role==='respond'?`${p.name} does not respond`:`${p.name} makes no further attacks`,'info'); return null; }
       if (p.st.lassoed && s.abil.id!==p.st.lassoed && (s.abil.plusOf||s.abil.id)!==p.st.lassoed){ this.log(`${p.name} is under the Lasso and can't use ${s.abil.name}`,'info'); return null; }
       const sol=this.solve(p,[s]); if (!sol){ this.log(`${p.name} can't pay for ${s.abil.name}`,'info'); return null; }
-      this.spend(p,sol); await this.payNoEscape(p,sol); p.st.sol=sol; s.ai=0; p.st.chosen.push(s); p.st.exUsed=(p.st.exUsed||0)+1;
+      this.spend(p,sol); await this.payNoEscape(p,sol); p.st.sol=sol; s.ai=0; p.st.chosen.push(s); p.st.exUsed=(p.st.exUsed||0)+1; if (p.st.lassoed) p.st.lassoSpent=true;
       if (!this.T.firstAbil[p.idx]) this.T.firstAbil[p.idx]=s;
       this.T.exN++;
       this.log(`${role==='respond'?`${p.name} responds`:`Attack ${this.T.exN}: ${p.name}`} with ${s.abil.name}${s.params&&s.params.x?` (${s.params.x})`:''}`,'act');
@@ -1526,6 +1539,7 @@ class Game {
     if (p.def.key==='superman' && this.canUse(p,'SolarRecharge') && p.hp<p.maxHp) a.push({id:'solar',label:'Solar Recharge: recover 3'});
     if (this.canUse(p,'DestinyShift') && !p.st.crisis && p.meter.length && !(this.card&&this.card.key==='ds_1')) a.push({id:'destiny',label:'Destiny Shift: return a crisis token from your meter to your bag'});
     if (this.canUse(p,'PredatoryForm') && !p.st.crisis && p.meter.length && p.draw.filter(t=>(t.t==='M'||t.t==='SI')&&!this.isAllocated(p,t)).length>=2 && !(this.card&&this.card.key==='ds_1')) a.push({id:'predatory',label:'Predatory Form: discard 2 clay tokens to return a crisis token from your meter to your bag'});
+    if (this.canUse(p,'Subversion') && !(this.card&&this.card.key==='ds_1') && (this.opp(p).draw.length || p.draw.length)) a.push({id:'subversion',label:'Subversion: discard a token from a current draw'});
     if (this.canSfClear(p)) a.push({id:'sfclear',label:'Speedforce: spend 2 to return a crisis token from your meter to your bag'});
     return a; }
   canSfClear(p){ return p.def.key==='flash' && !p.st.crisis && !(this.card&&this.card.key==='ds_1') && p.meter.length>0 && p.draw.filter(t=>t.t==='SF'&&!this.isAllocated(p,t)).length>=2; } /* 2 Speedforce: remove a crisis token already on the meter (FAQ) */
@@ -1535,6 +1549,11 @@ class Game {
     if (id==='mech' && this.canMech(p)){ const seen=new Map(); this.armoury.forEach(t=>{ if (t.k==='pu' && !seen.has(tokKey(t))) seen.set(tokKey(t),t); }); const pick=await this.choose(p,'Mechano-Men: take which Power-Up from the Armoury? It goes into your bag, ready to draw.',[...seen].map(([k,t])=>({id:String(t.id),label:tokName(t)})),{optional:true}); const t=this.armoury.find(x=>String(x.id)===pick); if (t) await this.mechTake(p,t); }
     if (id==='flight' && this.canUse(p,'Flight') && !this.T.onlyPurchased){ await this.useMk(p,'Flight'); for(let i=0;i<2;i++){ const t=mkTok('YS'); t.tmp=true; t.tmpNoSupply=true; p.bag.push(t);} this.shuffleBag(p); this.log(`${p.name} adds 2 Yellow Suns (Flight)`,'gain'); }
     if (id==='sfclear') this.sfClear(p);
+    if (id==='subversion' && this.canUse(p,'Subversion')){ const o=this.opp(p); const cand=o.draw.filter(t=>!this.isAllocated(o,t)), own=p.draw.filter(t=>!this.isAllocated(p,t)); /* any time after a token is drawn (FAQ) */
+      const opts=[...new Set(cand.map(tokKey))].map(k=>({id:k,label:`Remove ${o.name}'s ${tokName(cand.find(t=>tokKey(t)===k))}`})).concat([...new Set(own.map(tokKey))].map(k=>({id:'self:'+k,label:`Remove your own ${tokName(own.find(t=>tokKey(t)===k))}`})));
+      const u=opts.length?await this.choose(p,'Subversion: discard which token?',opts,{optional:true}):null;
+      if (u && String(u).startsWith('self:')){ await this.useMk(p,'Subversion'); const t=p.draw.find(x=>tokKey(x)===u.slice(5)); p.draw.splice(p.draw.indexOf(t),1); p.discard.push(t); this.log(`${p.name} discards their own ${tokName(t)} with Subversion`,'use'); }
+      else if (u && await this.targetedSpecial(p,o,'Subversion')){ const t=o.draw.find(x=>tokKey(x)===u); o.draw.splice(o.draw.indexOf(t),1); o.discard.push(t); this.log(`${o.name}'s ${tokName(t)} is discarded`,'use'); } }
     if (id==='predatory' && this.canUse(p,'PredatoryForm') && p.meter.length){ const pool=p.draw.filter(t=>(t.t==='M'||t.t==='SI')&&!this.isAllocated(p,t)); if (pool.length>=2){ await this.useMk(p,'PredatoryForm'); for (const t of pool.slice(0,2)){ p.draw.splice(p.draw.indexOf(t),1); p.discard.push(t); } const x=p.meter.find(t=>t.t==='X')||p.meter[0]; p.meter.splice(p.meter.indexOf(x),1); p.bag.push(x); this.shuffleBag(p); this.log(`${p.name} discards 2 clay tokens to return ${tokName(x)} to the bag (Predatory Form)`,'use'); } }
     if (id==='destiny' && this.canUse(p,'DestinyShift') && p.meter.length){ await this.useMk(p,'DestinyShift'); const x=p.meter.find(t=>t.t==='X')||p.meter[0]; p.meter.splice(p.meter.indexOf(x),1); p.bag.push(x); this.shuffleBag(p); this.log(`${p.name} returns ${tokName(x)} from the crisis meter to the bag (Destiny Shift)`,'use'); }
     if (id==='solar' && this.canUse(p,'SolarRecharge')){ await this.useMk(p,'SolarRecharge'); this.heal(p,3,'Solar Recharge'); }
@@ -1639,9 +1658,9 @@ class Game {
     p.st.allocTok=new Set(); p.st.allocBonus=new Set(); p.st.bonusUnits=[];
     this.shuffleBag(p);
   }
-  endTurn(){
+  async endTurn(){
     for (const p of this.players){
-      if (this.card && this.card.key==='ch_2' && !p.defeated && p.st.ch2penalty){ this.applyHp(null,p,5,{label:'challenge card'}); }
+      if (this.card && this.card.key==='ch_2' && !p.defeated && p.st.ch2penalty){ await this.cardDamage(p,5,'challenge card'); }
       p.st.tempInjured=false; p.st.aegisUsedTurn=false; p.st.lcTurn=false; p.st.limitOne=false; p.st.lassoed=null; p.st.bracelets=false;
       p.st.lastTaken=0; p.st.prevDamagedBy=p.st.damagedBy;
     }
@@ -1924,6 +1943,7 @@ const CHEETAH = defaults({
     const h=d.filter(t=>t.t==='H').length; let dm=0; for (let i=0;i<h;i++){ const c=await g.choose(p,'Hunt token: deal 1 damage or +1 resource this turn?',[{id:'d',label:'Deal 1 damage'},{id:'r',label:'+1 resource this turn'}]); if (c==='d') dm++; else p.st.resAdj++; }
     if (dm) await g.damage(p,g.opp(p),dm,{label:'recovery'}); returnAll(g,p,d); return {healed}; },
   async onCrisis(g,p,tok){ if (g.crisisCount(p)>=3){ const h=p.draw.filter(t=>t.t==='H'); if (h.length>=3){ const u=await g.ask(p,'react',{title:'Return 3 Hunt tokens to your supply to return this crisis token to the supply?',kind:'hunt3'}); if (u){ for (const t of h.slice(0,3)){ p.draw.splice(p.draw.indexOf(t),1); p.supply.H++; } p.meter.splice(p.meter.indexOf(tok),1); p.supply.X++; g.log(`${p.name} sacrifices 3 Hunt to avoid the crisis`,'use'); return true; } } } return false; },
+  async powerStart(g,p){ const o=g.opp(p); if (p.st.scentLater && g.canUse(p,'ScentOfBlood') && !o.defeated){ p.st.scentLater=false; const u=await g.ask(p,'react',{title:`${o.name} used every token in their draw this turn. Use Scent of Blood now (3 damage)?`,kind:'scent'}); if (u && await g.targetedSpecial(p,o,'ScentOfBlood')) await g.damage(p,o,3,{label:'Scent of Blood',tag:'scent'}); } },
   async poolDefense(g,p,att){ // Too Fast To Pin Down
     const pool=att.st.pool; if (!pool||pool.total<2) return;
     const h=p.draw.filter(t=>t.t==='H'&&!g.isAllocated(p,t));
@@ -1938,12 +1958,12 @@ const CHEETAH = defaults({
   async combatEnd(g,p){
     const o=g.opp(p);
     if (!o.st.crisis && o.st.unusedCount!==undefined){ const n=o.st.unusedCount; if (n>0){ let got=0; for (let i=0;i<n;i++){ const t=g.takeFromSupply(p,'H'); if(!t) break; if (g.addToBag(p,t)) got++; } if (got) g.log(`${p.name} gains ${got} Hunt token(s) from ${o.name}'s unused tokens`,'gain'); else { const x=g.takeFromSupply(p,'X')||mkTok('X'); p.bag.push(x); g.log(`${p.name} can't gain Hunt — adds a crisis token`,'info'); } } }
-    if (g.canUse(p,'ScentOfBlood') && o.st.usedAll && !o.st.crisis){ const u=await g.ask(p,'react',{title:`${o.name} used every token in their draw. Use Scent of Blood (3 damage)?`,kind:'scent'}); if (u && await g.targetedSpecial(p,o,'ScentOfBlood')) await g.damage(p,o,3,{label:'Scent of Blood',tag:'scent'}); }
+    p.st.scentLater=false; if (g.canUse(p,'ScentOfBlood') && o.st.usedAll && !o.st.crisis){ p.st.scentLater=p.human; /* declined now: offered again at the start of Power-Up (any time later this turn, FAQ) */ const u=await g.ask(p,'react',{title:`${o.name} used every token in their draw. Use Scent of Blood (3 damage)?`,kind:'scent'}); if (u) p.st.scentLater=false; if (u && await g.targetedSpecial(p,o,'ScentOfBlood')) await g.damage(p,o,3,{label:'Scent of Blood',tag:'scent'}); }
   },
   challenges:[
     {key:'ch_1',name:'Alpha',text:'During this turn, the player with the largest bag size takes the first player marker (if tied, the one with the fewest character tokens goes first).',onReveal:async g=>{ const [a,b]=g.players; const sa=g.allTokens(a).length, sb=g.allTokens(b).length; let f=g.first; if (sa>sb) f=0; else if (sb>sa) f=1; else { const ca=g.allTokens(a).filter(t=>t.t==='Cr').length, cb=g.allTokens(b).filter(t=>t.t==='Cr').length; f=ca<cb?0:cb<ca?1:g.first; } g.first=f; g.log(`${g.players[f].name} takes the first player marker`,'info'); }},
     {key:'ch_2',name:'The Hunt',text:'If a player uses all tokens from their current draw this turn, they may deal +2 damage. If they do not, they take 5 damage at the end of the turn.',poolMod:(g,p,comps)=>{ g.computeUnused(p); if (p.st.usedAll) comps.push({src:'The Hunt',amt:2,tag:'card'}); else p.st.ch2penalty=true; return comps; }},
-    {key:'ch_3',name:'Claws Out',text:'At the end of the Combat Phase, each player takes 1 damage for each unused token remaining in their current draw.',combatEnd:async g=>{ for (const p of g.players){ if (p.defeated) continue; const n=p.st.crisis?p.draw.length:p.st.unusedCount; if (n>0) g.applyHp(null,p,n,{label:'Claws Out'}); } }},
+    {key:'ch_3',name:'Claws Out',text:'At the end of the Combat Phase, each player takes 1 damage for each unused token remaining in their current draw.',combatEnd:async g=>{ for (const p of g.players){ if (p.defeated) continue; const n=p.st.crisis?p.draw.length:p.st.unusedCount; if (n>0) await g.cardDamage(p,n,'Claws Out'); } }},
     {key:'ch_4',name:'Ruins',text:'After resupply this turn, each player chooses up to 2 non-crisis tokens from an opponent’s discard to remain in the discard until the next turn.',afterResupply:async g=>{ for (const p of g.order()){ const o=g.opp(p); const c=[...o.discard,...o.draw.filter(t=>g.isAllocated(o,t))].filter(isNonCrisis); const picks=AI.ruinsPick(g,p,o,c); o.st.keepInDiscard=picks; if (picks.length) g.log(`${p.name} holds ${picks.map(tokName).join(', ')} in ${o.name}'s discard`,'info'); } }},
     {key:'ch_ch5',name:'Wounded',text:'While performing your recovery ability this turn, +X recover effects are reduced by one (to a minimum of 0).'},
   ],
@@ -1994,7 +2014,7 @@ const LEX = defaults({
     g.log(`${p.name}'s recovery draw: ${d.map(tokName).join(', ')}`,'info'); const healed=cnt(d,'Cr')?g.heal(p,cnt(d,'Cr')*3,'recovery',{effect:true}):0; const rl=cnt(d,'RL'); if (rl) await g.damage(p,g.opp(p),rl,{label:'Relic'}); returnAll(g,p,d); return {healed}; },
   async watchStart(g,p){ if (g.canUse(p,'Totality') && (p.supply.RL||0)>0 && !g.T.onlyPurchased){ const u=await g.ask(p,'react',{title:'Use The Totality (add up to 3 Relic tokens to your arsenal)?',kind:'totality'}); if (u){ await g.useMk(p,'Totality'); p.totTurn=g.turn; let n=0; while (n<3 && p.supply.RL>0){ p.supply.RL--; p.bag.push(mkTok('RL')); n++; } g.shuffleBag(p); g.log(`${p.name} adds ${n} Relic tokens`,'gain'); } }
     if (g.canUse(p,'UpperHand')) p.st.upperHandReady=true; },
-  async watchEnd(g,p){ if (g.canUse(p,'UpperHand') && g.deck.length>=1){ const u=await g.ask(p,'react',{title:`Use Upper Hand? (current challenge: "${g.card.name}")`,kind:'upperhand'}); if (u){ await g.useMk(p,'UpperHand'); const top=g.deck.splice(0,2); const opts=[{id:'keep',label:`Keep "${g.card.name}"`},...top.map((c,i)=>({id:String(i),label:`"${c.name}": ${c.text}`}))]; const pick=await g.choose(p,'Upper Hand: choose the challenge card for this turn',opts); if (pick!=='keep'){ const nc=top[+pick]; g.cdiscard.push(...top.filter(c=>c!==nc)); g.log(`${p.name} replaces the challenge card`,'use'); g.deck.push(...g.cdiscard.filter(c=>c!==g.card)); g.cdiscard=[g.card]; g.rng.shuffle(g.deck); g.resetCardFlags(); await g.revealCard(nc); } else { g.cdiscard.push(...top); g.deck.push(...g.cdiscard.filter(c=>c!==g.card)); g.cdiscard=[g.card]; g.rng.shuffle(g.deck); } } } },
+  async watchEnd(g,p){ if (g.canUse(p,'UpperHand') && g.deck.length>=1){ const u=await g.ask(p,'react',{title:`Use Upper Hand? (current challenge: "${g.card.name}")`,kind:'upperhand'}); if (u){ await g.useMk(p,'UpperHand'); const top=g.deck.splice(0,2); const opts=[{id:'keep',label:`Keep "${g.card.name}"`},...top.map((c,i)=>({id:String(i),label:`"${c.name}": ${c.text}`}))]; const pick=await g.choose(p,'Upper Hand: choose the challenge card for this turn',opts); if (pick!=='keep'){ const nc=top[+pick]; g.cdiscard.push(...top.filter(c=>c!==nc)); g.log(`${p.name} replaces the challenge card`,'use'); g.deck.push(...g.cdiscard.filter(c=>c!==g.card)); g.cdiscard=[g.card]; g.rng.shuffle(g.deck); g.undoReveal(g.card); g.resetCardFlags(); await g.revealCard(nc); } else { g.cdiscard.push(...top); g.deck.push(...g.cdiscard.filter(c=>c!==g.card)); g.cdiscard=[g.card]; g.rng.shuffle(g.deck); } } } },
   rebalanceHook(g,p){ if (typeof LX_LITRELIC!=='undefined' && p.totTurn!==g.turn) return; const used=p.draw.filter(t=>t.t==='RL'&&g.isAllocated(p,t)); for (const t of used){ p.draw.splice(p.draw.indexOf(t),1); p.supply.RL++; } },
   challenges:[
     {key:'lx_1',name:'Resources',text:'Select 2 basic tokens from your arsenal and add them to your current draw.',prepStart:async g=>{ for (const p of g.players){ for (let i=0;i<2;i++){ const c=p.bag.filter(t=>BASIC.includes(t.t)&&t.k!=='pu'); if(!c.length) break; /* power-up tokens are not basic tokens */ const keys=[...new Set(c.map(tokKey))]; const pick=await g.choose(p,'Add a basic token from your arsenal to your current draw',keys.map(k=>({id:k,label:tokName(c.find(t=>tokKey(t)===k))}))); const t=p.bag.find(x=>tokKey(x)===pick); p.bag.splice(p.bag.indexOf(t),1); t.noBonus=true; p.draw.push(t); g.log(`${p.name} adds ${tokName(t)} to their current draw`,'gain'); } } }},
@@ -2068,7 +2088,7 @@ const LOBO = defaults({
     for (const c of (p.st.contracts||[])){ let got=false; if (p.st.chosen.some(s=>(s.abil.plusOf||s.abil.id)===c && !s.isFin)){ if (!g.T.onlyPurchased){ got=true; p.discard.push(mkTok('B')); collected++; g.log(`${p.name} collects a bounty!`,'gain');
           if (g.canUse(p,'DoubleOrNothing') && p.supply.B>0){ const u=await g.ask(p,'react',{title:'Use Double or Nothing (add another Bounty)?',kind:'don'}); if (u){ await g.useMk(p,'DoubleOrNothing'); p.supply.B--; p.discard.push(mkTok('B')); } } } } if (!got) p.supply.B++; /* uncollected bid goes back */ }
     p.st.collected=collected; p.st.contracts=[];
-    if (g.card && g.card.key==='lo_3' && !collected){ const o=g.opp(p); const c=await g.choose(o,`${p.name} failed to collect a bounty: choose his penalty`,[{id:'d',label:'He takes 5 damage'},{id:'x',label:'He adds an extra crisis token'}]); if (c==='d') g.applyHp(null,p,5,{label:'failed contract'}); else p.st.extraCrisisRebal=(p.st.extraCrisisRebal||0)+1; }
+    if (g.card && g.card.key==='lo_3' && !collected){ const o=g.opp(p); const c=await g.choose(o,`${p.name} failed to collect a bounty: choose his penalty`,[{id:'d',label:'He takes 5 damage'},{id:'x',label:'He adds an extra crisis token'}]); if (c==='d') await g.cardDamage(p,5,'failed contract'); else p.st.extraCrisisRebal=(p.st.extraCrisisRebal||0)+1; }
   },
   async crisisPowerOwed(g,p){ if (p.st.nleOwed){ p.st.nleOwed=false; const t=[...p.bag,...p.draw,...p.discard].find(x=>x.t==='B')||[...p.bag,...p.draw,...p.discard].find(x=>x.t==='U'); if (t){ g.removeTok(p,t); g.returnToSupply(p,t); g.log(`${p.name} returns a ${tokName(t)} (No Loose Ends)`,'info'); } } },
   async powerStart(g,p){
@@ -2833,7 +2853,7 @@ function actionHtml(g){
     case 'combat': return combatHtml(g,p,d);
     case 'clayIntro': return `<h3>Clayface changes Combat</h3><p>There's no damage pool this game. Attacks and responses resolve one at a time.</p><div class="btns"><button class="pri" data-a="clayok">Start Combat</button></div>`;
     case 'crisis': return `<h3>Crisis triggered</h3><p>You skip Combat this turn and go to Resupply.</p><div class="btns"><button class="pri" data-a="crisisgo">Go to Resupply</button></div>`;
-    case 'defend': { const tot=d.amt; return `<h3>Incoming damage</h3><p>${esc(d.att?d.att.name:'')} is dealing <b>${tot}</b> ${esc(d.label)}${d.defensible!==undefined&&d.defensible!==tot?` (${d.defensible} can be prevented)`:''}. Choose defenses to use.</p><div class="btns col">${d.options.map(o=>`<button class="${UI.df.includes(o.id)?'on':''}" data-a="df" data-v="${o.id}">${esc(o.label)}</button>`).join('')}</div><div class="btns"><button class="pri" data-a="dfok">${UI.df.length?'Use selected':'Take the damage'}</button></div>`; }
+    case 'defend': { const tot=d.amt; return `<h3>Incoming damage</h3><p>${esc(d.att?d.att.name:'The challenge card')} is dealing <b>${tot}</b> ${esc(d.label)}${d.defensible!==undefined&&d.defensible!==tot?` (${d.defensible} can be prevented)`:''}. Choose defenses to use.</p><div class="btns col">${d.options.map(o=>`<button class="${UI.df.includes(o.id)?'on':''}" data-a="df" data-v="${o.id}">${esc(o.label)}</button>`).join('')}</div><div class="btns"><button class="pri" data-a="dfok">${UI.df.length?'Use selected':'Take the damage'}</button></div>`; }
     case 'buy': return buyHtml(g,p,d);
     case 'armouryReplace': return `<h3>Armoury</h3><p>Nobody bought from the Hall of Justice Armoury. You may replace up to 2 of its tokens.</p><div class="chips big">${g.armoury.map(t=>`<button class="tkbtn ${UI.ar.includes(t.id)?'on':''}" data-a="ar" data-v="${t.id}">${chip(t)} ${esc(tokName(t))}</button>`).join('')}</div><div class="btns"><button class="pri" data-a="arok">${UI.ar.length?'Replace selected':'Keep them'}</button></div>`;
   }
