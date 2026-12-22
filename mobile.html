@@ -810,6 +810,8 @@ class Game {
     if (def.down) { this.log(`${def.name} is down — ${amt} damage ignored`,'info'); return 0; }
     let indef = !!(o.indef || this.T.allIndef || (att && att.st.allIndefSelf));
     const label=o.label||'damage';
+    if (att && att!==def && att.def.key==='superman' && !o.isPool && !o.isAttack){ /* the damage pool (and Clayface-style attacks) get Heightened Senses in Combat; everything else gets it here */
+      while (this.canUse(att,'HeightenedSenses')){ const u=await this.ask(att,'react',{title:`Use Heightened Senses to add 1 damage to this ${label} (${amt} damage)?`,kind:'hs_dmg',amt}); if (!u) break; await this.useMk(att,'HeightenedSenses'); amt++; this.log(`${att.name} adds 1 damage with Heightened Senses`,'use'); } }
     // defenses
     let preventable = !this.T.noPrevent && o.preventable!==false;
     if (preventable && att && att!==def && o.allowDefense!==false){
@@ -820,7 +822,7 @@ class Game {
       }
     }
     // Aegis of Athena
-    if (def.st.upgrades && def.st.upgrades.includes('aegis') && !def.st.aegisUsedTurn && amt>3 && !(this.card&&this.card.key==='ww_2')){
+    if (def.st.upgrades && def.st.upgrades.includes('aegis') && !def.st.aegisUsedTurn && amt>3 && !(this.card&&this.card.key==='ww_2') && await this.ask(def,'react',{title:`Use Aegis of Athena on this ${label}? Take 3 of ${amt} now and the other ${amt-3} at the start of your next Combat Phase (once per turn).`,kind:'aegis',amt})){ /* optional (FAQ) */
       def.st.aegisUsedTurn=true; const excess=amt-3; def.st.aegisDeferred=(def.st.aegisDeferred||0)+excess; amt=3; this.log(`Aegis of Athena: ${def.name} takes 3 now, ${excess} deferred to her next Combat Phase`,'use');
     }
     if (amt<=0) return 0;
@@ -850,11 +852,11 @@ class Game {
     const r=[]; if (this.T.noSpecials) {}
     const unalloc = p.draw.filter(t=>!this.isAllocated(p,t));
     if (!indef){
-      if (this.canUse(p,'HeightenedSenses')) r.push({id:'hs',label:'Heightened Senses: prevent 2',prevent:2,mk:'HeightenedSenses'});
-      if (this.canUse(p,'MechanoMen')) r.push({id:'mech',label:'Mechano-Men: prevent 2',prevent:2,mk:'MechanoMen',multi:p.mk.MechanoMen});
+      if (this.canUse(p,'HeightenedSenses')) for (let i=0;i<p.mk.HeightenedSenses;i++) r.push({id:'hs'+i,label:'Heightened Senses: prevent 2',prevent:2,mk:'HeightenedSenses'}); /* one per marker: they stack */
+      if (this.canUse(p,'MechanoMen')) for (let i=0;i<p.mk.MechanoMen;i++) r.push({id:'mech'+i,label:'Mechano-Men: prevent 2',prevent:2,mk:'MechanoMen'});
       const sh=unalloc.filter(t=>t.t==='SH').length; for (let i=0;i<sh;i++) r.push({id:'sh'+i,label:'Apokoliptian Shield token: prevent 2',prevent:2,tokT:'SH'});
       const sf=unalloc.filter(t=>t.t==='SF').length; for (let i=0;i<Math.min(sf,3);i++) r.push({id:'sf'+i,label:'Speedforce: prevent 2',prevent:2,tokT:'SF'});
-      if (p.cards && p.def.key==='batman'){ const sp=p.cards.filter(c=>c.id==='smoke').length; for (let i=0;i<sp;i++) r.push({id:'smoke'+i,label:'Smoke Pellet: reduce by 2',prevent:2,card:'smoke'}); } /* each pellet in hand can be played; 3 is a hand limit, not a play limit */
+      if (p.cards && p.def.key==='batman'){ const sp=Math.min(p.cards.filter(c=>c.id==='smoke').length, 3-p.st.gadgetsPlayed); for (let i=0;i<sp;i++) r.push({id:'smoke'+i,label:'Smoke Pellet: reduce by 2',prevent:2,card:'smoke'}); } /* pellets stack, within 3 gadget plays per turn (FAQ) */
       if (o && (o.isPool||o.isAttack) && this.canUse(p,'LivingClay')) r.push({id:'lc',label:'Living Clay: absorb all damage from this attack',all:true,mk:'LivingClay'});
     }
     return r;
@@ -883,14 +885,16 @@ class Game {
       for (const p of ord){
         if (p.st.stopped||p.defeated) continue;
         if (!p.bag.length){ p.st.stopped=true; this.log(`${p.name}'s arsenal is empty`,'info'); continue; }
-        const go = (p.st.forced&&p.st.forced.length) ? true : await this.ask(p,'draw',{});
+        if (!p.human && this.canSfClear(p) && this.crisisCount(p)>=2 && p.st.ncDrawn<7) this.sfClear(p);
+        let go = (p.st.forced&&p.st.forced.length) ? true : await this.ask(p,'draw',{acts:this.anyTimeActs(p)});
+        while (go && typeof go==='object' && go.act){ await this.doAnyTimeAct(p,go.act); if (this.over) return; go = await this.ask(p,'draw',{acts:this.anyTimeActs(p)}); } /* markers usable any time, e.g. between draws */
         if (!go){ p.st.stopped=true; this.log(`${p.name} stops drawing (${p.st.ncDrawn} non-crisis, ${this.crisisCount(p)} crisis)`,'info');
           continue; }
         await this.drawOne(p);
         if (this.over) return;
       }
     }
-    for (const p of this.order()) if (!p.defeated && !p.st.crisis && p.def.prepEnd) await p.def.prepEnd(this,p);
+    for (const p of this.order()) if (!p.defeated && (!p.st.crisis || p.def.prepEndInCrisis) && p.def.prepEnd) await p.def.prepEnd(this,p);
     if (this.card && this.card.prepEnd) await this.card.prepEnd(this);
     for (const p of this.order()) if (!p.defeated && p.st.upgrades && p.st.upgrades.includes('act') && !p.st.crisis){
       if (p.draw.filter(t=>t.t==='C').reduce((n,t)=>n+(t.k==='x2'?2:1),0)===2) { /* a Combat x2 counts as 2 Combat */ p.st.bonusUnits.push({c:'C'}); this.log(`Amazonian Combat Training: ${p.name} gains +1 Combat`,'gain'); } }
@@ -1021,9 +1025,9 @@ class Game {
       }
       if (tok.t==='F' && p.meter.length){ const x=p.meter.find(t=>t.t==='X')||p.meter[0]; p.meter.splice(p.meter.indexOf(x),1); p.bag.push(x); this.log(`${p.name} removes a crisis token with the Focus Power-Up`,'use'); }
     }
-    if (tok.t==='F' && tok.k==='x1' && !p.st.peeked && this.deck.length){
+    if (tok.t==='F' && tok.k==='x1' && this.deck.length && p.st.peekedCard!==this.deck[0]){ /* once per Focus token; skip when you already know the top card */
       const u = await this.ask(p,'react',{title:'Discard this Focus token to peek at the next challenge card?',kind:'peek'});
-      if (u){ p.st.peeked=true; p.draw.splice(p.draw.indexOf(tok),1); p.discard.push(tok); const c=this.deck[0];
+      if (u){ p.st.peeked=true; p.st.peekedCard=this.deck[0]; p.draw.splice(p.draw.indexOf(tok),1); p.discard.push(tok); const c=this.deck[0];
         if (p.human) this.log(`You peek: next challenge is "${c.name}" — ${c.text}`,'card'); else this.log(`${p.name} peeks at the next challenge card`,'info'); }
     }
   }
@@ -1049,7 +1053,10 @@ class Game {
     const noSub = this.T.noSub;
     const ch = p.def.key;
     const reqs=[]; // {ai, alts}
-    sel.forEach((s,ai)=>{ const r=s.abil.recipeFor?s.abil.recipeFor(this,p,s.params||{}):s.abil.r; const rl=(!noSub&&ch==='lex'&&s.params&&s.params.rl)||[]; r.forEach((sl,j)=>reqs.push(rl.includes(j)&&typeof sl==='string'&&BASIC.includes(sl)?{ai,alts:[['RL']],rl:true}:{ai,alts:normSlot(sl)})); }); /* rl: basic slots the player chose to pay with a Relic */
+    sel.forEach((s,ai)=>{ const r=s.abil.recipeFor?s.abil.recipeFor(this,p,s.params||{}):s.abil.r; const rl=(!noSub&&ch==='lex'&&s.params&&s.params.rl)||[]; const ra=(!noSub&&ch==='lex'&&s.params&&s.params.rlAlt)||{};
+      r.forEach((sl,j)=>{ if (rl.includes(j)&&typeof sl==='string'&&BASIC.includes(sl)) { reqs.push({ai,alts:[['RL']],rl:true}); return; }
+        if (ra[j] && Array.isArray(sl)){ const br=normSlot(sl).find(b=>b.length>=ra[j]&&b.every(u=>BASIC.includes(u))); if (br){ reqs.push({ai,alts:[br.map((u,k)=>k<ra[j]?'RL':u)],rl:true}); return; } } /* e.g. World Domination: Relics for up to 2 Focus (FAQ) */
+        reqs.push({ai,alts:normSlot(sl)}); }); }); /* rl: basic slots the player chose to pay with a Relic */
     // crest limit (Lobo card)
     const crestLimit = (this.card&&this.card.key==='lo_4')?3:99;
     reqs.sort((a,b)=>((b.rl?1:0)-(a.rl?1:0)) || (a.alts.length-b.alts.length)); /* chosen Relic slots first, so no other slot takes that Relic */
@@ -1139,14 +1146,16 @@ class Game {
           options:[{id:'combat',label:'Their unused Combat tokens deal no damage this turn'},{id:'buy',label:'They may purchase one fewer token this turn'}]});
         if (u && await this.targetedSpecial(p,o,'Bracelets')){ if (u==='buy'){ o.st.buyLimit--; this.log(`${o.name} may buy one fewer token this turn`,'info'); } else { o.st.bracelets=true; this.log(`${o.name}'s unused Combat tokens won't add damage`,'info'); } } }
       // Electro-pulse
-      if (p.def.key==='batman' && p.cards.some(c=>c.id==='electro') && !o.st.crisis && o.draw.length && !this.T.noSpecials){
+      const boom=this.card&&this.card.key==='ds_1'; /* Boom Tube: drawn tokens can't be reversed, removed, replaced or selected from */
+      if (!boom && p.def.key==='batman' && p.cards.some(c=>c.id==='electro') && p.st.gadgetsPlayed<3 && !o.st.crisis && o.draw.length && !this.T.noSpecials){
         const u=await this.ask(p,'react',{title:`Play Electro-pulse? ${o.name} must return their last drawn token (${tokName(o.draw[o.draw.length-1])}) to their bag.`,kind:'electro'});
         if (u){ this.playGadget(p,p.cards.findIndex(c=>c.id==='electro')); const t=o.draw.pop(); o.bag.push(t); this.log(`${o.name} returns ${tokName(t)} to their bag`,'info'); }
       }
-      if (this.canUse(p,'Subversion')){ const cand=o.draw.filter(t=>!this.isAllocated(o,t));
-        if (cand.length){ const opts=[...new Set(cand.map(tokKey))].map(k=>({id:k,label:`Remove ${o.name}'s ${tokName(cand.find(t=>tokKey(t)===k))}`}));
+      if (!boom && this.canUse(p,'Subversion')){ const cand=o.draw.filter(t=>!this.isAllocated(o,t)); const own=p.human?p.draw.filter(t=>!this.isAllocated(p,t)):[];
+        if (cand.length||own.length){ const opts=[...new Set(cand.map(tokKey))].map(k=>({id:k,label:`Remove ${o.name}'s ${tokName(cand.find(t=>tokKey(t)===k))}`})).concat([...new Set(own.map(tokKey))].map(k=>({id:'self:'+k,label:`Remove your own ${tokName(own.find(t=>tokKey(t)===k))}`}))); /* any player's draw, your own included (FAQ) */
           const u=await this.ask(p,'react',{title:'Use Subversion?',kind:'subversion',options:opts});
-          if (u && await this.targetedSpecial(p,o,'Subversion')){ const t=o.draw.find(x=>tokKey(x)===u); o.draw.splice(o.draw.indexOf(t),1); o.discard.push(t); this.log(`${o.name}'s ${tokName(t)} is discarded`,'use'); } } }
+          if (u && String(u).startsWith('self:')){ await this.useMk(p,'Subversion'); const t=p.draw.find(x=>tokKey(x)===u.slice(5)); p.draw.splice(p.draw.indexOf(t),1); p.discard.push(t); this.log(`${p.name} discards their own ${tokName(t)} with Subversion`,'use'); }
+          else if (u && await this.targetedSpecial(p,o,'Subversion')){ const t=o.draw.find(x=>tokKey(x)===u); o.draw.splice(o.draw.indexOf(t),1); o.discard.push(t); this.log(`${o.name}'s ${tokName(t)} is discarded`,'use'); } } }
     }
     // bonuses
     for (const p of this.order()) if (!p.defeated) await this.applyBonuses(p);
@@ -1189,10 +1198,11 @@ class Game {
     if (this.card && this.card.combatEnd) await this.card.combatEnd(this);
     for (const p of this.order()) if (!p.defeated && p.def.combatEnd) await p.def.combatEnd(this,p);
     // contingency
-    for (const p of this.order()) if (!p.defeated && !p.st.crisis && p.def.key==='batman' && p.cards.some(c=>c.id==='contingency') && !this.T.noSpecials){
-      const un=p.draw.filter(t=>!this.isAllocated(p,t)&&!isCrisisTok(t));
-      if (un.length){ const opts=un.map(t=>({id:t.id,label:tokName(t)})); const pick=await this.choose(p,'Contingency: store an unused token for next turn?',opts,{optional:true});
-        if (pick){ this.playGadget(p,p.cards.findIndex(c=>c.id==='contingency')); const t=un.find(x=>x.id===pick); p.draw.splice(p.draw.indexOf(t),1); p.st.contingency=[t]; this.log(`${p.name} stores ${tokName(t)} on Contingency`,'info'); } } }
+    for (const p of this.order()) if (!p.defeated && !p.st.crisis && p.def.key==='batman' && !this.T.noSpecials){ p.st.contingency=p.st.contingency||[];
+      while (p.cards.some(c=>c.id==='contingency') && p.st.gadgetsPlayed<3){ /* one token per Contingency card; more cards store more (FAQ) */
+      const un=p.draw.filter(t=>!this.isAllocated(p,t)&&!isCrisisTok(t)); if (!un.length) break;
+      const opts=un.map(t=>({id:t.id,label:tokName(t)})); const pick=await this.choose(p,`Contingency: store an unused token for next turn?${p.st.contingency.length?` (already stored: ${p.st.contingency.map(tokName).join(', ')})`:''}`,opts,{optional:true}); if (!pick) break;
+        this.playGadget(p,p.cards.findIndex(c=>c.id==='contingency')); const t=un.find(x=>x.id===pick); p.draw.splice(p.draw.indexOf(t),1); p.st.contingency.push(t); this.log(`${p.name} stores ${tokName(t)} on Contingency`,'info'); } }
     this.upd();
   }
   // ---------- Clayface's modified Combat Phase (FAQ v1.0) ----------
@@ -1208,13 +1218,15 @@ class Game {
     const ab=p.def.abilitiesFor(this,p).filter(a=>!(p.st.lassoed && a.id!==p.st.lassoed && (a.plusOf||a.id)!==p.st.lassoed));
     return ab.filter(a=>this.solve(p,[{abil:a,params:a.param?{x:a.param.min}:{}}]));
   }
+  imitFx(a){ const heal=+((/Recover (\d+)/.exec(a.text||'')||[])[1]||0); const dmg=(typeof a.dmgv==='number'&&a.dmgv>0)?a.dmgv:0; return {dmg,heal,indef:/indefensible/i.test(a.text||'')}; } /* Uncanny Imitation copies damage and recovery, not special abilities (FAQ) */
+  async imitApply(p,a){ const e=this.imitFx(a); if (e.dmg) p.st.comps.push({src:'Imitated '+a.name,amt:e.dmg,tag:'uncanny',indef:e.indef}); if (e.heal && !(this.card&&this.card.key==='fl_2')) this.heal(p,e.heal,'Imitated '+a.name); this.log(`${p.name} imitates ${a.name}`,'act'); }
   imitCands(p){
     if (p.def.key!=='clayface' || !this.canUse(p,'Uncanny')) return [];
     const o=this.opp(p), out=[];
-    for (const a of o.def.abilitiesFor(this,o)){ if (!a.dmgv||typeof a.dmgv!=='number') continue;
+    for (const a of o.def.abilitiesFor(this,o)){ const e=this.imitFx(a); if (!e.dmg && !e.heal) continue;
       const r=(a.recipeFor?a.recipeFor(this,o,{x:1}):a.r).map(sl=>normSlot(sl).map(alt=>alt.map(c=>BASIC.includes(c)||c==='Cr'?c:'SP')));
       const sol=this.solve(p,[{abil:{r}}]); if (sol) out.push({a,sol}); }
-    return out.sort((x,y)=>y.a.dmgv-x.a.dmgv);
+    return out.sort((x,y)=>(this.imitFx(y.a).dmg+this.imitFx(y.a).heal/2)-(this.imitFx(x.a).dmg+this.imitFx(x.a).heal/2));
   }
   spend(p,sol){ sol.items.forEach((it,i)=>{ if (sol.used[i] && it.c==='SF') p.st.exSF=(p.st.exSF||0)+1; }); sol.items.forEach((it,i)=>{ if (sol.used[i]){ if (it.tok) p.st.allocTok.add(it.tok.id); else if (it.bonus!==undefined) p.st.allocBonus.add(it.bonus); } }); }
   async exFlush(){ // deal every damage component created since the last flush, one attack at a time
@@ -1239,11 +1251,11 @@ class Game {
       const choices=this.exChoices(p), imit=this.imitCands(p);
       if (!choices.length && !imit.length){ if (role!=='respond'||guard===0) this.log(`${p.name} can't pay for any ability${role==='respond'?' to respond':''}`,'info'); return null; }
       const o=this.opp(p);
-      const res=await this.ask(p,'combat',{abilities:p.def.abilitiesFor(this,p), finisher:null, exchange:{role, n:this.T.exN, must:role==='open'&&choices.length>0, imit:imit.map((c,i)=>({i,label:`${c.a.name} (${c.a.dmgv})`})), lastTaken:p.st.justTaken||0, opp:o.name}});
+      const res=await this.ask(p,'combat',{abilities:p.def.abilitiesFor(this,p), finisher:null, exchange:{role, n:this.T.exN, must:role==='open'&&choices.length>0, imit:imit.map((c,i)=>{ const e=this.imitFx(c.a); return {i,label:`${c.a.name} (${[e.dmg?e.dmg+(e.indef?' indefensible':''):'',e.heal?'recover '+e.heal:''].filter(Boolean).join(', ')})`,dmg:e.dmg,heal:e.heal}; }), lastTaken:p.st.justTaken||0, opp:o.name}});
       if (res && res.imit!==undefined && res.imit!==null && imit[res.imit]){ // Uncanny Imitation: free, not an attack or response
         const c=imit[res.imit]; await this.useMk(p,'Uncanny'); this.spend(p,c.sol);
         this.log(`${p.name} uses Uncanny Imitation: ${c.a.name}`,'act');
-        p.st.comps.push({src:'Imitated '+c.a.name,amt:c.a.dmgv,tag:'uncanny'}); await this.exFlush(); if (this.over) return null; continue; }
+        await this.imitApply(p,c.a); await this.exFlush(); if (this.over) return null; continue; }
       let s=(res&&res.sel||[]).slice(0,1).map(x=>({abil:p.def.abilitiesFor(this,p).find(a=>a.id===x.id), params:x.params||{}})).filter(x=>x.abil)[0];
       if (!s && role==='open' && choices.length){ const a=choices.sort((x,y)=>(+y.dmgv||0)-(+x.dmgv||0))[0]; s={abil:a,params:a.param?{x:a.param.min}:{}}; }
       if (!s){ this.log(role==='respond'?`${p.name} does not respond`:`${p.name} makes no further attacks`,'info'); return null; }
@@ -1292,7 +1304,8 @@ class Game {
       const sol=this.solve(p,[fs]); if (!sol) continue;
       const res=await this.ask(p,'combat',{abilities:[], finisher:fin, exchange:{role:'finisher', n:T.exN, opp:this.opp(p).name}});
       if (!(res && res.fin)) continue;
-      this.spend(p,sol); await this.payNoEscape(p,sol); p.st.sol=sol; fs.ai=0; p.st.chosen.push(fs); this.log(`${p.name} triggers ${fin.name}`,'act');
+      let sol2=sol; if (res.finParams && Object.keys(res.finParams).length){ fs.params=res.finParams; sol2=this.solve(p,[fs])||sol; if (sol2===sol) fs.params={}; } /* Relics chosen for the finisher's Focus */
+      this.spend(p,sol2); await this.payNoEscape(p,sol2); p.st.sol=sol2; fs.ai=0; p.st.chosen.push(fs); this.log(`${p.name} triggers ${fin.name}`,'act');
       if (fin.fx) await fin.fx(this,p,fs); if (this.over) return; await this.exFlush(); if (this.over) return; }
     for (const p of ord){ if (p.defeated || this.over || p.st.crisis) continue; const o=this.opp(p); if (o.defeated) continue;
       let uc=p.draw.filter(t=>t.t==='C' && !this.isAllocated(p,t)).reduce((s,t)=>s+(t.k==='x2'?2:1),0) + (p.st.bonusUnits||[]).filter((b,i)=>b.c==='C' && !p.st.allocBonus.has(i)).length;
@@ -1446,7 +1459,7 @@ class Game {
     total+=indefAmt+unprev;
     if (total<=0){ this.log(`${o.name} takes no damage from ${p.name}'s pool`,'info'); return; }
     // aegis
-    if (o.st.upgrades && o.st.upgrades.includes('aegis') && !o.st.aegisUsedTurn && total>3 && !(this.card&&this.card.key==='ww_2')){
+    if (o.st.upgrades && o.st.upgrades.includes('aegis') && !o.st.aegisUsedTurn && total>3 && !(this.card&&this.card.key==='ww_2') && await this.ask(o,'react',{title:`Use Aegis of Athena on ${p.name}'s damage pool? Take 3 of ${total} now and the other ${total-3} at the start of your next Combat Phase (once per turn).`,kind:'aegis',amt:total,isPool:true})){
       o.st.aegisUsedTurn=true; const ex=total-3; o.st.aegisDeferred=(o.st.aegisDeferred||0)+ex; total=3; this.log(`Aegis of Athena: ${o.name} takes 3 now, ${ex} deferred`,'use'); }
     this.applyHp(p,o,total,{label:'damage pool',indef:indefAmt>0&&defAmt===0});
     // DS4 heal choice handled in card
@@ -1460,6 +1473,7 @@ class Game {
     this.phase='power'; this.log('— Power-Up —','phase');
     const normal=this.order().filter(p=>!p.defeated && !p.st.crisis);
     const crisis=this.order().filter(p=>!p.defeated && p.st.crisis);
+    for (const p of crisis){ if (p.def.crisisPowerOwed) await p.def.crisisPowerOwed(this,p); } /* mandatory returns still happen on a crisis turn (FAQ) */
     for (const p of normal){ if (p.def.powerStart) await p.def.powerStart(this,p); await this.genericPowerStart(p); }
     if (this.card && this.card.powerStart) await this.card.powerStart(this);
     for (const p of normal){ this.calcResPool(p); await this.resupply(p, p.st.buyLimit); if (this.over) return; }
@@ -1506,9 +1520,28 @@ class Game {
     this.log(`${p.name}'s resource pool: ${p.st.resPool}`,'pool');
   }
   canMech(p){ return p.def.key==='lex' && !p.st.crisis && !this.T.onlyPurchased && this.canUse(p,'MechanoMen') && this.armoury.some(t=>t.k==='pu'); }
+  anyTimeActs(p){ const a=[]; if (!p.human) return a; /* the player's buttons on the draw screen */
+    if (this.canMech(p)) a.push({id:'mech',label:`Mechano-Men: take a Power-Up (${p.mk.MechanoMen} left)`});
+    if (p.def.key==='superman' && this.canUse(p,'Flight') && !this.T.onlyPurchased) a.push({id:'flight',label:'Flight: add 2 Yellow Suns to your bag'});
+    if (p.def.key==='superman' && this.canUse(p,'SolarRecharge') && p.hp<p.maxHp) a.push({id:'solar',label:'Solar Recharge: recover 3'});
+    if (this.canUse(p,'DestinyShift') && !p.st.crisis && p.meter.length && !(this.card&&this.card.key==='ds_1')) a.push({id:'destiny',label:'Destiny Shift: return a crisis token from your meter to your bag'});
+    if (this.canUse(p,'PredatoryForm') && !p.st.crisis && p.meter.length && p.draw.filter(t=>(t.t==='M'||t.t==='SI')&&!this.isAllocated(p,t)).length>=2 && !(this.card&&this.card.key==='ds_1')) a.push({id:'predatory',label:'Predatory Form: discard 2 clay tokens to return a crisis token from your meter to your bag'});
+    if (this.canSfClear(p)) a.push({id:'sfclear',label:'Speedforce: spend 2 to return a crisis token from your meter to your bag'});
+    return a; }
+  canSfClear(p){ return p.def.key==='flash' && !p.st.crisis && !(this.card&&this.card.key==='ds_1') && p.meter.length>0 && p.draw.filter(t=>t.t==='SF'&&!this.isAllocated(p,t)).length>=2; } /* 2 Speedforce: remove a crisis token already on the meter (FAQ) */
+  sfClear(p){ if (!this.canSfClear(p)) return; for (let i=0;i<2;i++){ const t=p.draw.find(x=>x.t==='SF'&&!this.isAllocated(p,x)); p.draw.splice(p.draw.indexOf(t),1); p.discard.push(t); p.st.sfSpent=(p.st.sfSpent||0)+1; }
+    const x=p.meter.find(t=>t.t==='X')||p.meter[0]; p.meter.splice(p.meter.indexOf(x),1); p.bag.push(x); this.shuffleBag(p); this.log(`${p.name} spends 2 Speedforce to return ${tokName(x)} from the crisis meter to the bag`,'use'); this.upd(); }
+  async doAnyTimeAct(p,id){
+    if (id==='mech' && this.canMech(p)){ const seen=new Map(); this.armoury.forEach(t=>{ if (t.k==='pu' && !seen.has(tokKey(t))) seen.set(tokKey(t),t); }); const pick=await this.choose(p,'Mechano-Men: take which Power-Up from the Armoury? It goes into your bag, ready to draw.',[...seen].map(([k,t])=>({id:String(t.id),label:tokName(t)})),{optional:true}); const t=this.armoury.find(x=>String(x.id)===pick); if (t) await this.mechTake(p,t); }
+    if (id==='flight' && this.canUse(p,'Flight') && !this.T.onlyPurchased){ await this.useMk(p,'Flight'); for(let i=0;i<2;i++){ const t=mkTok('YS'); t.tmp=true; t.tmpNoSupply=true; p.bag.push(t);} this.shuffleBag(p); this.log(`${p.name} adds 2 Yellow Suns (Flight)`,'gain'); }
+    if (id==='sfclear') this.sfClear(p);
+    if (id==='predatory' && this.canUse(p,'PredatoryForm') && p.meter.length){ const pool=p.draw.filter(t=>(t.t==='M'||t.t==='SI')&&!this.isAllocated(p,t)); if (pool.length>=2){ await this.useMk(p,'PredatoryForm'); for (const t of pool.slice(0,2)){ p.draw.splice(p.draw.indexOf(t),1); p.discard.push(t); } const x=p.meter.find(t=>t.t==='X')||p.meter[0]; p.meter.splice(p.meter.indexOf(x),1); p.bag.push(x); this.shuffleBag(p); this.log(`${p.name} discards 2 clay tokens to return ${tokName(x)} to the bag (Predatory Form)`,'use'); } }
+    if (id==='destiny' && this.canUse(p,'DestinyShift') && p.meter.length){ await this.useMk(p,'DestinyShift'); const x=p.meter.find(t=>t.t==='X')||p.meter[0]; p.meter.splice(p.meter.indexOf(x),1); p.bag.push(x); this.shuffleBag(p); this.log(`${p.name} returns ${tokName(x)} from the crisis meter to the bag (Destiny Shift)`,'use'); }
+    if (id==='solar' && this.canUse(p,'SolarRecharge')){ await this.useMk(p,'SolarRecharge'); this.heal(p,3,'Solar Recharge'); }
+    this.upd(); }
   async mechTake(p,t){ /* Mechano-Men: take a Power-Up from the Armoury for free; the marker is removed from the game */
     const i=this.armoury.indexOf(t); if (i<0 || t.k!=='pu') return false; await this.useMk(p,'MechanoMen'); p.mkGone=p.mkGone||{}; p.mkGone.MechanoMen=(p.mkGone.MechanoMen||0)+1;
-    delete t.arm; p.discard.push(t); if (this.armBag.length) this.armoury[i]=this.armBag.pop(); else this.armoury.splice(i,1); this.log(`${p.name} uses Mechano-Men to take ${tokName(t)} from the Armoury for free`,'gain'); return true; }
+    delete t.arm; p.bag.push(t); this.shuffleBag(p); if (this.armBag.length) this.armoury[i]=this.armBag.pop(); else this.armoury.splice(i,1); this.log(`${p.name} uses Mechano-Men to put ${tokName(t)} from the Armoury into their bag`,'gain'); return true; }
   cmCount(p,cls){ return this.buildItems(p,new Set()).filter(it=>it.c===cls && !(it.tok && it.tok.k==='cm')).length; }
   shopItems(p){
     const o=this.opp(p); const items=[];
@@ -1690,13 +1723,13 @@ const BATMAN = defaults({
   async recovery(g,p){ const d=await recoveryDraw(g,p,4); const h=cnt(d,'Cr')*3; const healed=h?g.heal(p,h,'recovery',{effect:true}):0;
     const a=cnt(d,'A'); if (a) g.gain(p,'Strategist',a); const r=cnt(d,'R'); if (r>=2) await gadgetDraw(g,p,Math.floor(r/2),'top'); returnAll(g,p,d); return {healed}; },
   async combatStart(g,p){ // grapple gun before allocation
-    while (p.cards.some(c=>c.id==='grapple') && !g.T.noSpecials){ const u=await g.ask(p,'react',{title:'Play Grapple Gun (+1 Agility bonus this turn)?',kind:'grapple'}); if(!u) break; g.playGadget(p,p.cards.findIndex(c=>c.id==='grapple')); p.st.bonusUnits.push({c:'A'}); }
+    while (p.cards.some(c=>c.id==='grapple') && p.st.gadgetsPlayed<3 && !g.T.noSpecials){ const u=await g.ask(p,'react',{title:'Play Grapple Gun (+1 Agility bonus this turn)?',kind:'grapple'}); if(!u) break; g.playGadget(p,p.cards.findIndex(c=>c.id==='grapple')); p.st.bonusUnits.push({c:'A'}); }
   },
   async combatOptions(g,p){
     const o=g.opp(p);
     if (g.canUse(p,'ExplosiveBatarang')){ let n=p.mk.ExplosiveBatarang; while(n-->0){ const u=await g.ask(p,'react',{title:'Use Explosive Batarang (3 indefensible damage)?',kind:'eb'}); if(!u) break; if (await g.targetedSpecial(p,o,'ExplosiveBatarang')) p.st.sepAttacks.push({amt:3,indef:true,label:'Explosive Batarang',tag:'eb'}); } }
     const dealing=()=> (p.st.comps||[]).some(c=>c.tp||c.amt>0) || (p.st.sepAttacks||[]).length>0 || (p.st.chosen||[]).some(s=>s.isFin) || (!p.st.bracelets && !p.st.lassoed && g.unusedCombatUnits(p)>0); /* Batarang: you must already be dealing damage */
-    while (p.cards.some(c=>c.id==='batarang') && !g.T.noSpecials && dealing()){ const u=await g.ask(p,'react',{title:'Play a Batarang (+2 damage to your damage pool)?',kind:'batarang'}); if(!u) break; g.playGadget(p,p.cards.findIndex(c=>c.id==='batarang')); p.st.comps.push({src:'Batarang',amt:2,tag:'gadget:batarang'}); }
+    while (p.cards.some(c=>c.id==='batarang') && p.st.gadgetsPlayed<3 && !g.T.noSpecials && dealing()){ const u=await g.ask(p,'react',{title:'Play a Batarang (+2 damage to your damage pool)?',kind:'batarang'}); if(!u) break; g.playGadget(p,p.cards.findIndex(c=>c.id==='batarang')); p.st.comps.push({src:'Batarang',amt:2,tag:'gadget:batarang'}); }
     // resolve TP X now (after gadgets)
     for (const c of p.st.comps) if (c.tp){ let r=0; p.draw.forEach(t=>{ if(t.t==='R') r+=(t.k==='x2'?2:1); }); r+=(p.st.resBonus||0)+(p.st.resAbil||0)+(p.st.resAdj||0)+(g.T.cardRes||0); c.amt=Math.max(0,r)+p.st.gadgetsPlayed; /* resources as the resource pool counts them, so Gotham Skyline lowers X */ g.log(`Tactical Payback X = ${c.amt}`,'info'); }
   },
@@ -1734,7 +1767,8 @@ const SUPERMAN = defaults({
     if (g.canUse(p,'Flight')){ const u=await g.ask(p,'react',{title:'Use Flight (add 2 Yellow Sun tokens to your bag this turn)?',kind:'flight'}); if (u && !g.T.onlyPurchased){ await g.useMk(p,'Flight'); for(let i=0;i<2;i++){ const t=mkTok('YS'); t.tmp=true; t.tmpNoSupply=true; p.bag.push(t);} g.log(`${p.name} adds 2 Yellow Suns (Flight)`,'gain'); } }
   },
   async combatOptions(g,p){
-    if (g.canUse(p,'HeightenedSenses') && p.st.comps && p.st.comps.length){ const u=await g.ask(p,'react',{title:'Use Heightened Senses to add 1 damage to your attack?',kind:'hs_dmg'}); if (u){ await g.useMk(p,'HeightenedSenses'); p.st.comps.push({src:'Heightened Senses',amt:1,tag:'hs'}); } }
+    const dealing=()=> (p.st.comps||[]).some(c=>c.amt>0) || (!p.st.bracelets && !p.st.lassoed && g.unusedCombatUnits(p)>0);
+    while (g.canUse(p,'HeightenedSenses') && dealing()){ const u=await g.ask(p,'react',{title:'Use Heightened Senses to add 1 damage to your damage pool?',kind:'hs_dmg'}); if (!u) break; await g.useMk(p,'HeightenedSenses'); p.st.comps.push({src:'Heightened Senses',amt:1,tag:'hs'}); }
   },
   beforeRebalance(g,p){ if (p.st.sunDipped){ const k=[...p.bag,...p.draw,...p.discard,...p.meter].find(t=>t.t==='K'); if (k){ g.removeTok(p,k); p.st.keepInDiscard=[k]; g.log('Sun-Dipped: Kryptonite stays in the discard this turn','info'); } p.st.sunDipped=false; } },
   oppShopExtras(g,sup,buyer){ // opponent can buy kryptonite for superman
@@ -1821,9 +1855,9 @@ const FLASH = defaults({
   async combatOptions(g,p){
     if (g.canUse(p,'HitFirst')){ const dm=p.st.comps.filter(c=>c.abil&&c.amt>0&&!c.indef); if (dm.length){ const pick=await g.choose(p,'Use Hit First to make one ability indefensible?',dm.map((c,i)=>({id:String(i),label:`${c.src} (${c.amt})`})),{optional:true}); if (pick!==null&&pick!==undefined){ await g.useMk(p,'HitFirst'); dm[+pick].indef=true; } } }
   },
-  async powerStart(g,p){ if (g.canUse(p,'CaseReopened') && g.cdiscard.length>0){ const u=await g.ask(p,'react',{title:'Use Case Reopened (shuffle a challenge card from the discard pile back into the deck)?',kind:'case'}); if (u){ await g.useMk(p,'CaseReopened'); const c=g.cdiscard.shift(); g.deck.push(c); g.rng.shuffle(g.deck); g.log(`"${c.name}" is shuffled back into the challenge deck`,'info'); } } },
+  async powerStart(g,p){ if (g.canUse(p,'CaseReopened') && g.cdiscard.length>0){ const u=await g.ask(p,'react',{title:'Use Case Reopened (shuffle a challenge card from the discard pile back into the deck)?',kind:'case'}); if (u){ await g.useMk(p,'CaseReopened'); let k=0; if (p.human && g.cdiscard.length>1){ const pk=await g.choose(p,'Case Reopened: shuffle which challenge card back into the deck? (the current card stays in effect this turn)',g.cdiscard.map((c,i)=>({id:String(i),label:c.name+(c===g.card?' (current card)':'')}))); k=+pk||0; } const c=g.cdiscard.splice(k,1)[0]; g.deck.push(c); g.rng.shuffle(g.deck); g.log(`"${c.name}" is shuffled back into the challenge deck`,'info'); } } },
   rebalanceHook(g,p){ const sol=p.st.sol; let fromSol=0; if (sol) sol.items.forEach((it,i)=>{ if (sol.used[i]&&it.c==='SF') fromSol++; }); let used=(p.st.sfSpent||0)+Math.max(fromSol, p.st.exSF||0); /* exSF sums every Clayface exchange window */ if (used>2){ let n=2; for (const z of ['draw','discard','bag']){ p[z]=p[z].filter(t=>{ if(n>0&&t.t==='SF'){ n--; p.supply.SF++; return false;} return true; }); } g.log(`${p.name} spent ${used} Speedforce — 2 are removed`,'info'); } },
-  extraCrisisAvoid:true,
+  extraCrisisAvoid:true, prepEndInCrisis:true, /* Forensic Analysis works after a crisis too (FAQ) */
   challenges:[
     {key:'fl_1',name:'Speed Lab',text:'After rebalancing this turn, draw one token randomly from the bag. If it is a Combat, Resource, Agility or Focus, add an x1 of that type to your bag.',afterRebalance:async g=>{ for (const p of g.players){ if (p.defeated) continue; const t=p.bag[g.rng.int(p.bag.length)]; if (t && BASIC.includes(t.t)){ const n=g.takeFromSupply(p,t.t+':x1'); if(n){ p.bag.push(n); g.log(`${p.name} adds a ${tokName(n)} (challenge card)`,'gain'); } } } }},
     {key:'fl_2',name:'Rogues Ambush',text:'During the Combat Phase this turn, any effect that allows damage recovery is cancelled.'},
@@ -1850,14 +1884,14 @@ const SUPERGIRL = defaults({
   bonus:{4:['res',2],7:['unit','C'],10:['res',1],11:['unit','A'],13:['heal',2],14:['unit','Cr']},
   async onDraw(g,p,t){ if (t.t==='YS') g.heal(p,1,'Yellow Sun'); if (t.t==='RS') g.applyHp(null,p,1,{label:'Red Sun'}); },
   async recovery(g,p){ const d=await recoveryDraw(g,p,4); let healed=0; const h=(cnt(d,'Cr')+cnt(d,'YS'))*3; if(h) healed=g.heal(p,h,'recovery',{effect:true});
-    const pairs=Math.min(cnt(d,'YS'),cnt(d,'RS')); for (let i=0;i<pairs;i++){ g.applyHp(null,p,2,{label:'Yellow+Red Sun'}); g.gain(p,'LoyalCompanion'); }
+    const pairs=Math.min(cnt(d,'YS'),cnt(d,'RS')); for (let i=0;i<pairs;i++){ if ((p.mk.LoyalCompanion||0)>=g.mkMax(p,'LoyalCompanion') || p.hp<=2) break; const u=await g.ask(p,'react',{title:`You drew a Yellow Sun and a Red Sun: take 2 damage to gain a Loyal Companion?${pairs>1?` (${i+1} of ${pairs})`:''}`,kind:'sgpair'}); if (!u) break; g.applyHp(null,p,2,{label:'Yellow+Red Sun'}); g.gain(p,'LoyalCompanion'); } /* optional (FAQ) */
     const rs=d.filter(t=>t.t==='RS'); for (const t of rs){ d.splice(d.indexOf(t),1); t.noBonus=true; p.draw.push(t); await g.damage(p,g.opp(p),1,{label:'Red Sun'}); }
     returnAll(g,p,d); return {healed}; },
   async combatStart(g,p){ if (g.canUse(p,'RelentlessFury')){ const u=await g.ask(p,'react',{title:'Use Relentless Fury (Red Suns count as Combat this turn; unused Red Suns +2 damage if at 20 or less)?',kind:'fury'}); if (u){ await g.useMk(p,'RelentlessFury'); p.st.relentless=true; } } },
   async combatOptions(g,p){
     const dm=p.st.comps.filter(c=>c.abil&&c.amt>0);
-    if (g.canUse(p,'ControlledRage') && dm.length && p.draw.some(t=>t.t==='RS')){ const big=p.hp<=30; const u=await g.ask(p,'react',{title:`Use Controlled Rage (+${big?3:1} damage to one activated ability)?`,kind:'rage'}); if (u){ await g.useMk(p,'ControlledRage'); dm.sort((a,b)=>b.amt-a.amt)[0].amt+= big?3:1; } }
-    if (g.canUse(p,'LastDaughter') && dm.length){ const allMode=p.hp<=10 && p.draw.filter(t=>t.t==='YS'&&!g.isAllocated(p,t)).length>=2; const u=await g.ask(p,'react',{title:allMode?'Use Last Daughter (spend 2 Yellow Suns: all your damage this turn is indefensible)?':'Use Last Daughter (one ability becomes indefensible)?',kind:'lastd'}); if (u){ await g.useMk(p,'LastDaughter'); if (allMode){ p.st.allIndefSelf=true; let n=2; for (const t of p.draw.filter(t=>t.t==='YS'&&!g.isAllocated(p,t))){ if(n-->0) p.st.allocTok.add(t.id);} p.st.comps.forEach(c=>c.indef=true); } else dm.sort((a,b)=>b.amt-a.amt)[0].indef=true; } }
+    if (g.canUse(p,'ControlledRage') && dm.length && p.draw.some(t=>t.t==='RS')){ const big=p.hp<=30; const u=await g.ask(p,'react',{title:`Use Controlled Rage (+${big?3:1} damage to one activated ability)?`,kind:'rage'}); if (u){ await g.useMk(p,'ControlledRage'); const c=await sgPickComp(g,p,dm,`Controlled Rage: which ability gets +${big?3:1}?`); c.amt+= big?3:1; } }
+    if (g.canUse(p,'LastDaughter') && dm.length){ const allMode=p.hp<=10 && p.draw.filter(t=>t.t==='YS'&&!g.isAllocated(p,t)).length>=2; const u=await g.ask(p,'react',{title:allMode?'Use Last Daughter (spend 2 Yellow Suns: all your damage this turn is indefensible)?':'Use Last Daughter (one ability becomes indefensible)?',kind:'lastd'}); if (u){ await g.useMk(p,'LastDaughter'); if (allMode){ p.st.allIndefSelf=true; let n=2; for (const t of p.draw.filter(t=>t.t==='YS'&&!g.isAllocated(p,t))){ if(n-->0) p.st.allocTok.add(t.id);} p.st.comps.forEach(c=>c.indef=true); } else (await sgPickComp(g,p,dm.filter(c=>!c.indef).length?dm.filter(c=>!c.indef):dm,'Last Daughter: which ability becomes indefensible?')).indef=true; } }
   },
   poolMods(g,p,comps){ if (p.st.relentless && p.hp<=20){ const un=p.draw.filter(t=>t.t==='RS'&&!g.isAllocated(p,t)).length; if (un) comps.push({src:'unused Red Suns',amt:un*2,tag:'rs'}); } if (p.st.allIndefSelf) comps.forEach(c=>c.indef=true); return comps; },
   challenges:[
@@ -1868,6 +1902,7 @@ const SUPERGIRL = defaults({
     {key:'sg_5',name:'House of El',text:'If you end your Preparation Phase with exactly 2 crisis tokens on your meter, +2 damage.',prepEnd:async g=>{ for (const p of g.players){ if (!p.st.crisis && g.crisisCount(p)===2){ p.st.dmgBonus=(p.st.dmgBonus||0)+2; g.log(`${p.name} has exactly 2 crisis tokens: +2 damage`,'gain'); } } }},
   ],
 });
+async function sgPickComp(g,p,dm,title){ const srt=dm.slice().sort((a,b)=>b.amt-a.amt); if (!p.human || srt.length<2) return srt[0]; const pk=await g.choose(p,title,srt.map((c,i)=>({id:String(i),label:`${c.src} (${c.amt}${c.indef?', indefensible':''})`}))); return srt[+pk]||srt[0]; }
 function sgAdd(g,p,t){ const tok=g.takeFromSupply(p,t); if (!tok){ g.log(`No ${TNAME[t]} tokens left in supply`,'info'); return; } if (g.addToBag(p,tok)) g.log(`${p.name} adds a ${TNAME[t]} to her arsenal`,'gain'); }
 
 // ---------- CHEETAH ----------
@@ -1898,7 +1933,7 @@ const CHEETAH = defaults({
   async combatOptions(g,p){
     const h=()=>p.draw.filter(t=>t.t==='H'&&!g.isAllocated(p,t));
     const dm=p.st.comps.filter(c=>c.abil&&c.amt>0);
-    if (g.canUse(p,'CloseDistance') && h().length>=2 && dm.length){ const best=dm.slice().sort((a,b)=>b.amt-a.amt)[0]; const u=await g.ask(p,'react',{title:`Use Close the Distance (spend 2 Hunt) to resolve ${best.src} (${best.amt}) a second time?`,kind:'close'}); if (u){ await g.useMk(p,'CloseDistance'); h().slice(0,2).forEach(t=>p.st.allocTok.add(t.id)); p.st.comps.push(Object.assign({},best,{src:best.src+' (again)'})); } }
+    if (g.canUse(p,'CloseDistance') && h().length>=2 && dm.length){ const best=dm.slice().sort((a,b)=>b.amt-a.amt)[0]; const u=await g.ask(p,'react',{title:dm.length>1&&p.human?'Use Close the Distance (spend 2 Hunt) to resolve one of your abilities a second time?':`Use Close the Distance (spend 2 Hunt) to resolve ${best.src} (${best.amt}) a second time?`,kind:'close'}); if (u){ const pick=await sgPickComp(g,p,dm,'Close the Distance: which ability resolves a second time?'); await g.useMk(p,'CloseDistance'); h().slice(0,2).forEach(t=>p.st.allocTok.add(t.id)); p.st.comps.push(Object.assign({},pick,{src:pick.src+' (again)'})); } }
   },
   async combatEnd(g,p){
     const o=g.opp(p);
@@ -1967,7 +2002,7 @@ const LEX = defaults({
     {key:'lx_3',name:'Calculated',text:'Name an ability. If you trigger that ability this turn, +2 damage.',onReveal:async g=>{ for (const p of g.players){ const opts=p.def.abilitiesFor(g,p).filter(a=>!a.plusOf).map(a=>({id:a.id,label:a.name})); p.st.named=await g.choose(p,'Calculated: name an ability (+2 damage if you trigger it this turn)',opts); g.log(`${p.name} names ${opts.find(o=>o.id===p.st.named).label}`,'info'); } },
       afterActivate:async(g,p)=>{ const c=p.st.comps.find(c=>c.abilBase===p.st.named); if (c){ c.amt+=2; g.log(`${p.name} triggered the named ability: +2`,'gain'); } }},
     {key:'lx_4',name:'Philanthropy',text:'+5 recover. If this card is drawn on the first turn, reshuffle the deck and draw again.',firstTurnRedraw:true,onReveal:async g=>{ for (const p of g.players) g.heal(p,5,'challenge card'); }},
-    {key:'lx_5',name:'Kryptonite Armor',text:'When activating one ability this turn, deliver 2X damage. (Cannot be used with a finishing move.)',afterActivate:async(g,p)=>{ const dm=p.st.comps.filter(c=>c.abil&&c.amt>0); if (!dm.length) return; const best=dm.sort((a,b)=>b.amt-a.amt)[0]; best.amt*=2; g.log(`${p.name}'s ${best.src} deals double damage`,'gain'); }},
+    {key:'lx_5',name:'Kryptonite Armor',text:'When activating one ability this turn, deliver 2X damage. (Cannot be used with a finishing move.)',afterActivate:async(g,p)=>{ const dm=p.st.comps.filter(c=>c.abil&&c.amt>0); if (!dm.length) return; const best=await sgPickComp(g,p,dm,'Kryptonite Armor: which ability deals double damage?'); best.amt*=2; g.log(`${p.name}'s ${best.src} deals double damage`,'gain'); }},
   ],
 });
 
@@ -1994,9 +2029,9 @@ const CLAYFACE = defaults({
     // Monstrous Resurgence: recover used M/SI -> they are unallocated again (usable for Uncanny)
     if (p.st.chosen.some(s=>s.abil.grp==='mr')){ const sol=p.st.sol; sol.items.forEach((it,i)=>{ if (sol.used[i]&&it.tok&&(it.c==='M'||it.c==='SI')) p.st.allocTok.delete(it.tok.id); }); g.log(`${p.name} recovers used clay tokens to the current draw`,'info'); }
     // Uncanny Imitation: copy an opponent ability, paying with own tokens
-    if (g.canUse(p,'Uncanny')){ const o=g.opp(p); const cands=[]; for (const a of o.def.abilitiesFor(g,o)){ if (!a.dmgv||typeof a.dmgv!=='number'||!a.dmgv) continue; const r=(a.recipeFor?a.recipeFor(g,o,{x:1}):a.r).map(sl=>normSlot(sl).map(alt=>alt.map(c=>BASIC.includes(c)||c==='Cr'?c:'SP'))); const sol=g.solve(p,[{abil:{r}}],{exclude:p.st.allocTok}); if (sol) cands.push({a,sol}); }
-      if (cands.length){ cands.sort((x,y)=>y.a.dmgv-x.a.dmgv); const pick=await g.choose(p,'Use Uncanny Imitation to copy an opponent ability (paying with your own tokens)?',cands.map((c,i)=>({id:String(i),label:`${c.a.name} (${c.a.dmgv})`})),{optional:true});
-        if (pick!==null&&pick!==undefined){ await g.useMk(p,'Uncanny'); const c=cands[+pick]; c.sol.items.forEach((it,i)=>{ if(c.sol.used[i]){ if(it.tok) p.st.allocTok.add(it.tok.id); else p.st.allocBonus.add(it.bonus);} }); p.st.comps.push({src:'Imitated '+c.a.name,amt:c.a.dmgv,tag:'uncanny'}); } } }
+    if (g.canUse(p,'Uncanny')){ const o=g.opp(p); const cands=[]; for (const a of o.def.abilitiesFor(g,o)){ const e=g.imitFx(a); if (!e.dmg && !e.heal) continue; const r=(a.recipeFor?a.recipeFor(g,o,{x:1}):a.r).map(sl=>normSlot(sl).map(alt=>alt.map(c=>BASIC.includes(c)||c==='Cr'?c:'SP'))); const sol=g.solve(p,[{abil:{r}}],{exclude:p.st.allocTok}); if (sol) cands.push({a,sol}); }
+      if (cands.length){ cands.sort((x,y)=>(g.imitFx(y.a).dmg+g.imitFx(y.a).heal/2)-(g.imitFx(x.a).dmg+g.imitFx(x.a).heal/2)); const pick=await g.choose(p,'Use Uncanny Imitation to copy an opponent ability (paying with your own tokens)?',cands.map((c,i)=>{ const e=g.imitFx(c.a); return {id:String(i),label:`${c.a.name} (${[e.dmg?e.dmg+(e.indef?' indefensible':' damage'):'',e.heal?'recover '+e.heal:''].filter(Boolean).join(', ')})`}; }),{optional:true});
+        if (pick!==null&&pick!==undefined){ await g.useMk(p,'Uncanny'); const c=cands[+pick]; c.sol.items.forEach((it,i)=>{ if(c.sol.used[i]){ if(it.tok) p.st.allocTok.add(it.tok.id); else p.st.allocBonus.add(it.bonus);} }); await g.imitApply(p,c.a); } } }
   },
   async combatEnd(g,p){ p.st.prevTaken=g.T.dmgTaken[p.idx]; },
   challenges:[
@@ -2024,17 +2059,18 @@ const LOBO = defaults({
   finisher:A_('lo_fin','Everybody Dies',['Cr','Cr','Cr','Cr',[['Cr'],['C','C']]],{dmgv:12,text:'+Double or Nothing, Czarnian Regeneration, The Main Man, No Loose Ends',fx:async(g,p,s)=>{ s.finDmg=12; ['DoubleOrNothing','MainMan','NoLooseEnds'].forEach(m=>g.gain(p,m)); if (!p.removedGame.includes('Czarnian')) g.gain(p,'Czarnian'); }}),
   bonus:{4:['res',2],7:['unit','C'],10:['res',1],11:['heal',2],13:['unit','C'],14:['unit','Cr']},
   contractAtSetup:true,
-  async watchStart(g,p){ p.st.contracts=[]; await loboContract(g,p); },
+  async watchStart(g,p){ p.supply.B=(p.supply.B||0)+(p.st.contracts||[]).length; p.st.contracts=[]; await loboContract(g,p); }, /* a bid left from a turn without Combat goes back first */
   async recovery(g,p){ const d=await recoveryDraw(g,p,4); const healed=cnt(d,'Cr')?g.heal(p,cnt(d,'Cr')*3,'recovery',{effect:true}):0; const x=d.filter(t=>t.t==='X').length; if (x) await g.damage(p,g.opp(p),x*2,{label:'recovery'});
     const b=d.filter(t=>t.t==='B').length; for (let i=0;i<b;i++) await loboContract(g,p); returnAll(g,p,d); return {healed}; },
   async prepStart(g,p){ if (g.canUse(p,'NoLooseEnds') && (p.supply.B||0)>0 && !g.T.onlyPurchased){ const u=await g.ask(p,'react',{title:'Use No Loose Ends (add a Bounty to your bag; return a Bounty or Utility at the start of Power-Up)?',kind:'nle'}); if (u){ await g.useMk(p,'NoLooseEnds'); p.supply.B--; p.bag.push(mkTok('B')); p.st.nleOwed=true; g.log(`${p.name} adds a Bounty to the bag`,'gain'); } } },
   async combatEnd(g,p){
     let collected=0;
-    for (const c of (p.st.contracts||[])){ if (p.st.chosen.some(s=>(s.abil.plusOf||s.abil.id)===c && !s.isFin)){ if ((p.supply.B||0)>0 && !g.T.onlyPurchased){ p.supply.B--; p.discard.push(mkTok('B')); collected++; g.log(`${p.name} collects a bounty!`,'gain');
-          if (g.canUse(p,'DoubleOrNothing') && p.supply.B>0){ const u=await g.ask(p,'react',{title:'Use Double or Nothing (add another Bounty)?',kind:'don'}); if (u){ await g.useMk(p,'DoubleOrNothing'); p.supply.B--; p.discard.push(mkTok('B')); } } } } }
+    for (const c of (p.st.contracts||[])){ let got=false; if (p.st.chosen.some(s=>(s.abil.plusOf||s.abil.id)===c && !s.isFin)){ if (!g.T.onlyPurchased){ got=true; p.discard.push(mkTok('B')); collected++; g.log(`${p.name} collects a bounty!`,'gain');
+          if (g.canUse(p,'DoubleOrNothing') && p.supply.B>0){ const u=await g.ask(p,'react',{title:'Use Double or Nothing (add another Bounty)?',kind:'don'}); if (u){ await g.useMk(p,'DoubleOrNothing'); p.supply.B--; p.discard.push(mkTok('B')); } } } } if (!got) p.supply.B++; /* uncollected bid goes back */ }
     p.st.collected=collected; p.st.contracts=[];
     if (g.card && g.card.key==='lo_3' && !collected){ const o=g.opp(p); const c=await g.choose(o,`${p.name} failed to collect a bounty: choose his penalty`,[{id:'d',label:'He takes 5 damage'},{id:'x',label:'He adds an extra crisis token'}]); if (c==='d') g.applyHp(null,p,5,{label:'failed contract'}); else p.st.extraCrisisRebal=(p.st.extraCrisisRebal||0)+1; }
   },
+  async crisisPowerOwed(g,p){ if (p.st.nleOwed){ p.st.nleOwed=false; const t=[...p.bag,...p.draw,...p.discard].find(x=>x.t==='B')||[...p.bag,...p.draw,...p.discard].find(x=>x.t==='U'); if (t){ g.removeTok(p,t); g.returnToSupply(p,t); g.log(`${p.name} returns a ${tokName(t)} (No Loose Ends)`,'info'); } } },
   async powerStart(g,p){
     if (p.st.nleOwed){ p.st.nleOwed=false; const t=[...p.bag,...p.draw,...p.discard].find(x=>x.t==='B')||[...p.bag,...p.draw,...p.discard].find(x=>x.t==='U'); if (t){ g.removeTok(p,t); g.returnToSupply(p,t); g.log(`${p.name} returns a ${tokName(t)} (No Loose Ends)`,'info'); } }
     if (g.canUse(p,'MainMan')){ const pick=AI.loboRemovePick(g,p); if (pick){ const u=await g.ask(p,'react',{title:`Use The Main Man to remove a non-crisis token from your arsenal?`,kind:'mainman'}); if (u){ await g.useMk(p,'MainMan'); await loboRemove(g,p); } } }
@@ -2050,7 +2086,7 @@ const LOBO = defaults({
     {key:'lo_5',name:'Bastich',text:'During this turn, the first time any player removes a non-crisis token from their bag, the other players may do the same.'},
   ],
 });
-async function loboContract(g,p){ if ((p.supply.B||0)<=0) return; const opts=p.def.abilities.filter(a=>!a.plusOf).map(a=>({id:a.id,label:a.name})); const pick=await g.choose(p,'Contract: place a Bounty on an ability (collect it if you activate that ability this turn)',opts); p.st.contracts=p.st.contracts||[]; p.st.contracts.push(pick); g.log(`${p.name} places a bounty on ${opts.find(o=>o.id===pick).label}`,'info'); }
+async function loboContract(g,p){ if ((p.supply.B||0)<=0){ g.log(`${p.name} has no Bounty in the supply to bid with`,'info'); return; } /* the bid takes a Bounty from the supply (FAQ) */ const opts=p.def.abilities.filter(a=>!a.plusOf).map(a=>({id:a.id,label:a.name})); const pick=await g.choose(p,'Contract: place a Bounty on an ability (collect it if you activate that ability this turn)',opts); p.supply.B--; p.st.contracts=p.st.contracts||[]; p.st.contracts.push(pick); g.log(`${p.name} places a bounty on ${opts.find(o=>o.id===pick).label}`,'info'); }
 async function loboRemove(g,p){ const c=[...p.bag,...p.draw,...p.discard].filter(isNonCrisis); if(!c.length) return; const t=AI.loboRemovePick(g,p)||c[0]; let tok=t; if (p.human){ const keys=[...new Set(c.map(tokKey))]; const k=await g.choose(p,'Remove which token from your arsenal?',keys.map(k=>({id:k,label:tokName(c.find(x=>tokKey(x)===k))}))); tok=c.find(x=>tokKey(x)===k); } g.removeTok(p,tok); g.returnToSupply(p,tok); g.log(`${p.name} removes ${tokName(tok)} from the arsenal`,'info'); }
 
 const CHARS=[BATMAN,SUPERMAN,WONDERWOMAN,FLASH,SUPERGIRL,CHEETAH,DARKSEID,LEX,CLAYFACE,LOBO];
@@ -2116,6 +2152,8 @@ const AI = {
       case 'darkknight': return !!d.target.down;
       case 'reverse': return isCrisisTok(d.tok) && g.crisisCount(p)+ (d.tok.t==='K'?2:1) >=3;
       case 'peek': return false;
+      case 'sgpair': return p.hp>12;
+      case 'aegis': return !!d.isPool || d.amt>=6 || p.hp<=d.amt+3; /* save it for the damage pool unless the hit is big */
       case 'lasso': if (typeof WW_NOLASSO!=='undefined') return false; if (GUIDED() && AI.oppFinisherLikely(g,o)) return false; return true;
       case 'bracelets': { if (typeof WW_NOBRAC!=='undefined') return false; const nc=o.draw.filter(t=>t.t==='C').length; if (!GUIDED()) return nc>=2?'combat':'buy'; if (nc>=4) return 'combat'; if (g.turn<=4) return 'buy'; return nc>=2?'combat':'buy'; }
       case 'electro': { const t=o.draw[o.draw.length-1]; return t && (t.t==='Cr'||['x2','pu','cm'].includes(t.k)); }
@@ -2487,7 +2525,7 @@ function infoFor(key){
   return [key,''];
 }
 const REF={
- batman:{rec:['Draw 4 tokens.','Each Crest: recover 3.','Each Agility: gain 1 Strategist.','Every 2 Resources: draw a gadget card.'],rules:['Gadget cards: hand limit 3 (play as many as you like). Buy a gadget for 2 resources during resupply.','Tactical Payback: X = your resources (tokens + bonuses, including Surgical Strikes’ +3), +1 per gadget played this turn.']},
+ batman:{rec:['Draw 4 tokens.','Each Crest: recover 3.','Each Agility: gain 1 Strategist.','Every 2 Resources: draw a gadget card.'],rules:['Gadget cards: hand limit 3, play up to 3 per turn. Buy a gadget for 2 resources during resupply.','Tactical Payback: X = your resources (tokens + bonuses, including Surgical Strikes’ +3), +1 per gadget played this turn.']},
  superman:{rec:['Draw 4 tokens.','Each Crest: recover 3.','Each Combat: deal 2 damage.','Each Yellow Sun: add a basic token to your bag for this turn.'],rules:['2 Yellow Suns may replace any 1 token when activating an ability.','Kryptonite: from turn 3, an opponent may pay 6 to add it to your bag. It counts as 2 crisis tokens when drawn.','Sun-Dipped keeps Kryptonite in your discard this reload.']},
  ww:{rec:['Draw 4 tokens.','Each Crest: recover 3.','Each Combat: deal 1 indefensible damage.','Each crisis token: gain Lasso of Truth or Bracelets of Submission.'],rules:['Choose 2 upgrade cards at setup; they stay active all game.']},
  flash:{rec:['Recover 2, then draw 3 tokens.','Each Crest or Agility: recover 2.','2 Speedforce: discard a crisis token from your arsenal for this turn.'],rules:['Speedforce: 2 = 1 Agility · 1 prevents 2 damage · 2 remove a crisis token from your meter · 3 deal 4 damage.','If you spend more than 2 Speedforce in a turn, 2 are removed at rebalancing.']},
@@ -2760,26 +2798,31 @@ function dmgLabel(p,a){ const v=a.dmgv; if (v===0) return '—'; return `<span c
 function relicPick(g,p){ return p.def.key==='lex' && !g.T.noSub && p.draw.some(t=>t.t==='RL'); }
 function relicHint(g,p){ if (!relicPick(g,p)) return ''; const n=p.draw.filter(t=>t.t==='RL').length; return `<p class="muted">Relics in your draw: <b>${n}</b>. Tap a dashed slot on a ticked ability to pay it with a Relic; tap again to undo. Damaging abilities deal +2 per Relic.</p>`; }
 function relicFree(g,p){ if (!relicPick(g,p)) return 0; const sol=previewSol(g,p); if (!sol) return 0; return sol.items.filter((it,i)=>!sol.used[i]&&it.c==='RL').length; }
-function relicSlots(g,p,a,prm){ const rec=a.recipeFor?a.recipeFor(g,p,prm||{}):a.r; return rec.some(sl=>typeof sl==='string'&&BASIC.includes(sl)); }
-function relicUnusedLine(g,p,sel){ const n=relicFree(g,p); if (!n) return ''; const picked=sel.filter(x=>!x.isFin && relicSlots(g,p,x.abil,x.params)); if (!picked.length) return ''; const dmgAb=picked.some(x=>typeof x.abil.dmgv==='number'&&x.abil.dmgv>0);
+function relicAltBranch(sl){ return Array.isArray(sl) ? normSlot(sl).find(b=>b.every(u=>BASIC.includes(u))) : null; }
+function relicSlots(g,p,a,prm){ const rec=a.recipeFor?a.recipeFor(g,p,prm||{}):a.r; return rec.some(sl=>(typeof sl==='string'&&BASIC.includes(sl)) || !!relicAltBranch(sl)); }
+function csPrm(id){ const d=UI.pending.data; if (d.finisher && d.finisher.id===id) return UI.cs.fin ? (UI.cs.finParams=UI.cs.finParams||{}) : null; return UI.cs.sel[id]||null; }
+function relicUnusedLine(g,p,sel){ const n=relicFree(g,p); if (!n) return ''; const picked=sel.filter(x=>relicSlots(g,p,x.abil,x.params)); if (!picked.length) return ''; const dmgAb=picked.some(x=>typeof x.abil.dmgv==='number'&&x.abil.dmgv>0);
   return `<p class="rlwarn">${n} Relic${n===1?'':'s'} unused${dmgAb?` · +2 damage per Relic placed on a damaging ability`:''}</p>`; }
-function recipeCombat(g,p,r,on){ const a=r.a; const prm=on&&!r.fin?UI.cs.sel[a.id]||{}:(on?{}:{x:a.param?a.param.min:0}); const rec=a.recipeFor?a.recipeFor(g,p,prm):a.r;
-  if (!on || r.fin || !relicPick(g,p)) return recipeHtml(rec);
+function recipeCombat(g,p,r,on){ const a=r.a; const prm=on?(csPrm(a.id)||{}):{x:a.param?a.param.min:0}; const rec=a.recipeFor?a.recipeFor(g,p,prm):a.r;
+  if (!on || !relicPick(g,p)) return recipeHtml(rec);
   const rl=prm.rl||[]; const free=relicFree(g,p); const dmgAb=typeof a.dmgv==='number'&&a.dmgv>0;
   const tag=(free && relicSlots(g,p,a,prm))?`<span class="rltag">Relic available: tap a slot${dmgAb?' for +2':' to pay with it'}</span>`:'';
-  return rec.map((sl,j)=>{ if (typeof sl!=='string' || !BASIC.includes(sl)) return `<span class="slot">${slotHtml(sl)}</span>`; const isR=rl.includes(j);
+  const ra=prm.rlAlt||{};
+  return rec.map((sl,j)=>{ const br=relicAltBranch(sl);
+    if (br){ const n=ra[j]||0; const alts=normSlot(sl).map(b=>b===br?b.map((u,k)=>k<n?'RL':u):b); return `<button class="slot rlslot${n?' on':''}" data-a="rla" data-v="${esc(a.id)}|${j}|${br.length}" aria-pressed="${!!n}" title="Tap to pay ${n<br.length?'one more':'none'} of the ${esc(TNAME[br[0]])} with a Relic (${n} of ${br.length} now)">${alts.map(b=>b.map(unitChip).join('')).join('<span class="or">/</span>')}</button>`; }
+    if (typeof sl!=='string' || !BASIC.includes(sl)) return `<span class="slot">${slotHtml(sl)}</span>`; const isR=rl.includes(j);
     return `<button class="slot rlslot${isR?' on':''}" data-a="rlt" data-v="${esc(a.id)}|${j}" aria-pressed="${isR}" title="${isR?`Paid with a Relic. Tap to pay with ${esc(TNAME[sl])} again`:`Tap to pay this ${esc(TNAME[sl])} with a Relic`}">${unitChip(isR?'RL':sl)}</button>`; }).join('')+tag; }
 function previewSol(g,p){ const sel=csSel(g,p); return g.solve(p,sel); }
-function csSel(g,p){ const d=UI.pending.data; const sel=[]; for (const [id,params] of Object.entries(UI.cs.sel)){ const a=d.abilities.find(x=>x.id===id); if (a) sel.push({abil:a,params}); } if (UI.cs.fin && d.finisher) sel.push({abil:d.finisher,params:{},isFin:true}); return sel; }
+function csSel(g,p){ const d=UI.pending.data; const sel=[]; for (const [id,params] of Object.entries(UI.cs.sel)){ const a=d.abilities.find(x=>x.id===id); if (a) sel.push({abil:a,params}); } if (UI.cs.fin && d.finisher) sel.push({abil:d.finisher,params:UI.cs.finParams||{},isFin:true}); return sel; }
 
 function actionHtml(g){
   if (g.over){ return `<h3>${g.winner?esc(g.winner.name)+' wins':'Game over'}</h3><p>${g.winner===UI.human?'Victory. ':'Defeat. '}${esc((g.logs.filter(l=>l.cls==='win').pop()||{}).msg||'')}</p><div class="btns"><button class="pri" data-a="again">Rematch</button><button data-a="new">Choose new characters</button></div>`; }
   const pd=UI.pending; if (!pd) return `<p class="muted">The computer is acting…</p>`;
   const d=pd.data||{}; const p=pd.p;
   switch(pd.type){
-    case 'draw': { const n=p.bag.length, x=p.bag.filter(isCrisisTok).length; const cc=g.crisisCount(p);
-      if ($('#playarea')) return `<h3>Preparation</h3><p>Draw from your bag, or stop when you have enough. Three crisis tokens trigger a crisis.</p><div class="stat"><div><b>${cc}</b><span>crisis drawn</span></div><div><b>${p.st.ncDrawn}</b><span>non-crisis drawn</span></div><div><b>${n?Math.round(x/n*100):0}%</b><span>next draw is crisis</span></div></div><p class="muted" style="font-size:12px">Keys: D to draw, S to stop.</p>`;
-      return `<h3>Preparation</h3><p>Draw a token or stop. Three crisis tokens trigger a crisis.</p><div class="stat"><div><b>${cc}</b><span>crisis drawn</span></div><div><b>${p.st.ncDrawn}</b><span>non-crisis drawn</span></div><div><b>${n?Math.round(x/n*100):0}%</b><span>next draw is crisis</span></div></div><div class="btns"><button class="pri" data-a="drawyes">Draw a token</button><button data-a="drawno">Stop drawing</button></div>`; }
+    case 'draw': { const n=p.bag.length, x=p.bag.filter(isCrisisTok).length; const acts=(d.acts&&d.acts.length)?`<div class="sect">Use any time</div><div class="btns col">${d.acts.map(a=>`<button data-a="anyact" data-v="${a.id}">${esc(a.label)}</button>`).join('')}</div>`:''; const cc=g.crisisCount(p);
+      if ($('#playarea')) return `<h3>Preparation</h3><p>Draw from your bag, or stop when you have enough. Three crisis tokens trigger a crisis.</p><div class="stat"><div><b>${cc}</b><span>crisis drawn</span></div><div><b>${p.st.ncDrawn}</b><span>non-crisis drawn</span></div><div><b>${n?Math.round(x/n*100):0}%</b><span>next draw is crisis</span></div></div><p class="muted" style="font-size:12px">Keys: D to draw, S to stop.</p>${acts}`;
+      return `<h3>Preparation</h3><p>Draw a token or stop. Three crisis tokens trigger a crisis.</p><div class="stat"><div><b>${cc}</b><span>crisis drawn</span></div><div><b>${p.st.ncDrawn}</b><span>non-crisis drawn</span></div><div><b>${n?Math.round(x/n*100):0}%</b><span>next draw is crisis</span></div></div><div class="btns"><button class="pri" data-a="drawyes">Draw a token</button><button data-a="drawno">Stop drawing</button></div>${acts}`; }
     case 'mof': return mofHtml(g,p,d);
     case 'react': case 'yesno': {
       if (d.options) return `<h3>Decision</h3><p>${esc(d.title)}</p><div class="btns col">${d.options.map(o=>`<button data-a="opt" data-v="${esc(o.id)}">${esc(o.label)}</button>`).join('')}<button data-a="no">No</button></div>`;
@@ -2916,6 +2959,7 @@ function onAct(g,a,v,el){
     case 'again': startGame(UI.g.players[0].def.key, UI.g.players[1].def.key); return;
     case 'new': $('#table').hidden=true; $('#setup').hidden=false; UI.g=null; return;
     case 'drawyes': UI.resolve(true); return;
+    case 'anyact': UI.resolve({act:v}); return;
     case 'drawno': UI.resolve(false); return;
     case 'yes': UI.resolve(true); return;
     case 'no': UI.resolve(pd.type==='react'&&d.options?null:false); return;
@@ -2927,8 +2971,10 @@ function onAct(g,a,v,el){
     case 'up': { const i=UI.up.indexOf(v); if (i>=0) UI.up.splice(i,1); else if (UI.up.length<2) UI.up.push(v); render(); return; }
     case 'upok': UI.resolve(UI.up.slice()); return;
     case 'tab': { const ab=d.abilities.find(x=>x.id===v); if (UI.cs.sel[v]) delete UI.cs.sel[v]; else { if (d.exchange) UI.cs.sel={}; if (ab.grp) for (const k of Object.keys(UI.cs.sel)){ const o=d.abilities.find(x=>x.id===k); if (o&&o.grp===ab.grp) delete UI.cs.sel[k]; } UI.cs.sel[v]= ab.param?{x:ab.param.min}:{}; } render(); return; }
-    case 'tfin': UI.cs.fin=!UI.cs.fin; render(); return;
-    case 'rlt': { const [id,j]=String(v).split('|'); const k=+j; const prm=UI.cs.sel[id]; if (!prm) return; const was=prm.rl; const rl=(was||[]).slice(); const i=rl.indexOf(k); if (i>=0) rl.splice(i,1); else rl.push(k); if (rl.length) prm.rl=rl; else delete prm.rl; if (i<0 && !g.solve(pd.p,csSel(g,pd.p))){ if (was) prm.rl=was; else delete prm.rl; UI.cs.note='No Relic is free for that slot.'; render(); return; } UI.cs.note=''; render(); return; }
+    case 'tfin': UI.cs.fin=!UI.cs.fin; if (!UI.cs.fin) UI.cs.finParams={}; render(); return;
+    case 'rla': { const [id,j,mx]=String(v).split('|'); const prm=csPrm(id); if (!prm) return; const was=prm.rlAlt; const ra=Object.assign({},was||{}); const nx=((ra[j]||0)+1)%(+mx+1); if (nx) ra[j]=nx; else delete ra[j]; if (Object.keys(ra).length) prm.rlAlt=ra; else delete prm.rlAlt;
+      if (nx && !g.solve(pd.p,csSel(g,pd.p))){ delete ra[j]; if (Object.keys(ra).length) prm.rlAlt=ra; else delete prm.rlAlt; UI.cs.note='No Relic is free for that slot.'; render(); return; } UI.cs.note=''; render(); return; }
+    case 'rlt': { const [id,j]=String(v).split('|'); const k=+j; const prm=csPrm(id); if (!prm) return; const was=prm.rl; const rl=(was||[]).slice(); const i=rl.indexOf(k); if (i>=0) rl.splice(i,1); else rl.push(k); if (rl.length) prm.rl=rl; else delete prm.rl; if (i<0 && !g.solve(pd.p,csSel(g,pd.p))){ if (was) prm.rl=was; else delete prm.rl; UI.cs.note='No Relic is free for that slot.'; render(); return; } UI.cs.note=''; render(); return; }
     case 'pm': case 'pp': { const ab=d.abilities.find(x=>x.id===v); const cur=UI.cs.sel[v].x; const nx=Math.max(ab.param.min,Math.min(ab.param.max,cur+(a==='pp'?1:-1))); if (a==='pp' && nx>cur){ UI.cs.sel[v].x=nx; const ok=!!g.solve(pd.p,csSel(g,pd.p)); if (!ok){ UI.cs.sel[v].x=cur; UI.cs.note=`No more ${ab.param.slot==='A'?'Agility':'tokens'} available to assign.`; render(); return; } UI.cs.note=''; } UI.cs.sel[v].x=nx; render(); return; }
     case 'cpass': UI.resolve({sel:[], fin:false}); return;
     case 'mofp': { const pk=UI.mof.pick; pk[v]=(pk[v]||0)+1; render(); return; }
@@ -2937,7 +2983,7 @@ function onAct(g,a,v,el){
     case 'mofok': { const out=[]; for (const [k,c] of Object.entries(UI.mof.pick)) for (let i=0;i<c;i++) out.push(k); UI.mof=null; UI.resolve(out); return; }
     case 'imit': UI.resolve({sel:[], imit:+v}); return;
     case 'clayok': clayGo(); return;
-    case 'cok': { const sel=Object.entries(UI.cs.sel).map(([id,params])=>({id,params})); UI.resolve({sel, fin:UI.cs.fin}); return; }
+    case 'cok': { const sel=Object.entries(UI.cs.sel).map(([id,params])=>({id,params})); UI.resolve({sel, fin:UI.cs.fin, finParams:UI.cs.finParams||{}}); return; }
     case 'df': { const i=UI.df.indexOf(v); if (i>=0) UI.df.splice(i,1); else UI.df.push(v); render(); return; }
     case 'dfok': UI.resolve(UI.df.slice()); return;
     case 'buy': UI.resolve(v); return;
