@@ -1075,7 +1075,7 @@ class Game {
       if (this.over) break;
     }
     const clashHit=this.T.clashHit; this.T.clashHit=null;
-    if (clashPlan && clashPlan.some(x=>x.total>0)){ clashPlan.forEach(x=>{ x.dealt=clashHit[x.p.idx]||0; x.hpNow=x.p.hp; }); await this.ask(clashMe,'clash',{sides:clashPlan, order:this.order()}); }
+    if (clashPlan && !this.T.cmKO && clashPlan.some(x=>x.total>0)){ clashPlan.forEach(x=>{ x.dealt=clashHit[x.p.idx]||0; x.hpNow=x.p.hp; }); await this.ask(clashMe,'clash',{sides:clashPlan, order:this.order()}); }
     if (this.over) return;
     }
     // end of combat
@@ -1329,7 +1329,9 @@ class Game {
     // separate attacks
     for (const a of p.st.sepAttacks){ if (o.defeated||this.over) break; await this.damage(p,o,a.amt,{indef:a.indef,label:a.label,tag:a.tag,tagName:a.label}); }
     if (this.over||o.defeated) return;
-    if (p.st.critMass){ this.log(`${o.name} is struck by Critical Mass`,'dmg'); if (o.down){ this.log(`${o.name} is already at 0 this turn, so Critical Mass has no effect until they recover`,'info'); } else if (o.injured){ o.defeated=true; this.log(`${o.name} is defeated!`,'dmg'); this.checkDefeat(); return; } else { o.injured=true; this.log(`${o.name} is immediately injured`,'dmg'); this.applyHp(p,o,o.hp,{indef:true,label:'Critical Mass'}); } if(this.over) return; }
+    if (p.st.critMass){ this.log(`${o.name} is struck by Critical Mass`,'dmg'); if (o.down){ this.log(`${o.name} is already at 0 this turn, so Critical Mass has no effect until they recover`,'info'); } else { if (o.injured){ o.defeated=true; this.log(`${o.name} is defeated!`,'dmg'); this.checkDefeat(); } else { o.injured=true; this.log(`${o.name} is immediately injured`,'dmg'); this.applyHp(p,o,o.hp,{indef:true,label:'Critical Mass'}); }
+      if (o.defeated){ this.T.cmKO=true; const me=this.players.find(x=>x.human); if (me && this.ui) await this.ask(me,'cmko',{att:p, def:o}); } /* Critical Mass popup, then the end screen */ }
+      if (this.over || o.defeated) return; }
     // finisher
     const fs=p.st.chosen.find(s=>s.isFin);
     if (fs && fs.finDmg>0){ await this.damage(p,o,fs.finDmg,{label:fs.abil.name,tag:'fin',tagName:fs.abil.name,indef:fs.finIndef}); }
@@ -2314,7 +2316,7 @@ function startGame(meKey, cpuKey, seed){
 }
 function beginGame(me, cpu, seed){
   $('#setup').hidden=true; $('#table').hidden=false; $('#log').innerHTML=''; UI.logCount=0;
-  UI.refKey=null; UI.endShown=false; UI.readySet=null; UI.feedSeen=0; UI.phaseKey=null; UI.phQ=[]; UI.formView={};
+  UI.refKey=null; UI.endShown=false; UI.endFast=false; UI.readySet=null; UI.feedSeen=0; UI.phaseKey=null; UI.phQ=[]; UI.formView={};
   ['#mydraw','#mymeter','#oppdraw','#oppmeter','#mybonus'].forEach(s=>{ const e=$(s); if (e) e.innerHTML=''; });
   const g=new Game(me,cpu,{seed:seed||undefined, human:0, ui:UI, onLog:()=>{}, onUpdate:()=>render()});
   UI.g=g; UI.human=g.players[0];
@@ -2325,7 +2327,7 @@ function beginGame(me, cpu, seed){
 function render(){
   const g=UI.g; if (!g) return;
   const me=g.players[0], cpu=g.players[1];
-  if (g.over && !UI.endShown && !(UI.pending && UI.pending.type==='clash')){ UI.endShown=true; setTimeout(()=>{ if (UI.g!==g) return; if (UI.pending && UI.pending.type==='clash'){ UI.endShown=false; return; } /* knockout blow still on the damage popup: show the end screen after it closes */ showEndScreen(g); }, RMQ.matches?200:1100); }
+  if (g.over && !UI.endShown && !(UI.pending && (UI.pending.type==='clash'||UI.pending.type==='cmko'))){ UI.endShown=true; setTimeout(()=>{ if (UI.g!==g) return; if (UI.pending && (UI.pending.type==='clash'||UI.pending.type==='cmko')){ UI.endShown=false; return; } /* knockout blow still on the damage popup: show the end screen after it closes */ showEndScreen(g); }, UI.endFast?0:RMQ.matches?200:1100); }
   $('#hdr-turn').textContent=`Turn ${g.turn}`;
   $('#hdr-phase').textContent={setup:'Setup',watchtower:'Watchtower',prep:'Preparation',combat:'Combat',power:'Power-Up'}[g.phase]||g.phase;
   $('#hdr-deck').textContent=`${g.deck?g.deck.length:0} left`;
@@ -2343,6 +2345,7 @@ function render(){
   if (UI.modal==='arm') $('#modal-body').innerHTML=armouryHtml(g);
   const phKey=g.turn+':'+g.phase; if (UI.phaseKey!==phKey){ UI.phaseKey=phKey; if (PHASES[g.phase] && !g.over) announcePhase(g); }
   if (UI.pending && UI.pending.type==='clayIntro' && UI.clayFor!==UI.pending){ const pd=UI.clayFor=UI.pending; afterPhaseCard(()=>{ if (UI.pending===pd) openClay(g,pd); }); }
+  if (UI.pending && UI.pending.type==='cmko' && UI.cmkoFor!==UI.pending){ const pd=UI.cmkoFor=UI.pending; setTimeout(()=>{ if (UI.pending===pd) openCmKo(g,pd); }, 150); }
   if (UI.pending && UI.pending.type==='clash' && UI.clashFor!==UI.pending){ const pd=UI.clashFor=UI.pending; setTimeout(()=>afterPhaseCard(()=>{ if (UI.pending===pd) openClash(g,pd); }), 200); }
   if (UI.pending && UI.pending.type==='recap' && UI.recapFor!==UI.pending){ const pd=UI.recapFor=UI.pending; setTimeout(()=>afterPhaseCard(()=>{ if (UI.pending===pd) openRecap(g,pd); }), 300); }
   if (UI.pending && UI.pending.type==='crisis' && UI.crisisFor!==UI.pending){ const pd=UI.crisisFor=UI.pending; setTimeout(()=>afterPhaseCard(()=>{ if (UI.pending===pd) openCrisis(g,pd); }), RMQ.matches?0:750); }
@@ -2529,6 +2532,14 @@ const CLASH_CSS=`.clash{position:fixed; inset:0; z-index:45; display:grid; place
 .clash.done .cl-go{opacity:1; transform:translate(-50%,-50%) scale(1); pointer-events:auto}
 .clash.done .cl-lbl{opacity:0}
 @media (max-width:420px){ .cl-half{gap:8px; padding:10px} .cl-parts{font-size:11px} }`;
+const CMKO_CSS=`.cmko{position:fixed; inset:0; z-index:46; display:grid; grid-template-rows:auto minmax(0,1fr); justify-items:center; align-items:center; gap:clamp(10px,3vh,28px); padding:max(clamp(18px,5vh,56px),env(safe-area-inset-top,0px)) 16px max(18px,env(safe-area-inset-bottom,0px)); background:radial-gradient(circle at 50% 55%,#3a0d0a 0%,#120403 60%,#000 100%); color:#fff; font-family:var(--f,Inter,Arial,sans-serif); overflow:hidden; opacity:0; transition:opacity .25s ease; cursor:pointer}
+.cmko.on{opacity:1}
+.cmko h2{margin:0; text-align:center; line-height:.92; font-weight:900; text-transform:uppercase; letter-spacing:.01em; font-size:clamp(38px,9vw,96px); color:#fff; text-shadow:0 0 18px rgba(255,90,40,.75),4px 4px 0 #d7261e,8px 8px 0 #131313}
+.cmko h2 small{display:block; font-size:.42em; letter-spacing:.24em; color:#ffd166; text-shadow:3px 3px 0 #131313; margin-top:.35em}
+.cmko-pic{position:relative; height:100%; max-height:680px; aspect-ratio:3/4; max-width:88vw; min-height:0}
+.cmko-pic svg{position:absolute; inset:0; width:100%; height:100%; overflow:visible; filter:drop-shadow(0 0 24px rgba(255,80,30,.55))}
+.cmko-pic .noart{position:absolute; inset:0; display:grid; place-items:center; font-size:80px; font-weight:900; border:4px solid #fff; border-radius:14px}
+.cmko-flash{position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none}`;
 const END_CSS=`.end-screen{position:fixed; inset:0; z-index:50; display:grid; grid-template-rows:auto 1fr auto; justify-items:center; gap:clamp(10px,2.4vh,24px); padding:max(clamp(16px,4vh,44px),env(safe-area-inset-top,0px)) clamp(14px,4vw,48px) max(clamp(16px,3vh,32px),env(safe-area-inset-bottom,0px)); background:var(--paper,#fff); color:var(--ink,#131313); font-family:var(--f,Inter,Arial,sans-serif); overflow:hidden; opacity:0; transition:opacity .35s ease}
 .end-screen.in{opacity:1} .end-screen.out{opacity:0}
 .end-screen::before{content:""; position:absolute; left:0; right:0; top:56%; height:clamp(90px,20vh,170px); transform:translateY(-50%); background:var(--hatch,repeating-linear-gradient(45deg,#e6e5e2 0 7px,#f4f3f1 7px 14px)); border-top:1.5px solid currentColor; border-bottom:1.5px solid currentColor; z-index:-1}
@@ -2673,6 +2684,41 @@ function clashBang(){ /* comic starburst, drawn once */
   if (clashBang.svg) return clashBang.svg; const R=[49,47,50,46,49,48,50,47,49,46,50,48,47,49,50,46]; let pts=[], sh=[];
   for (let i=0;i<32;i++){ const a=(i/32)*Math.PI*2-Math.PI/2, r=i%2?31+(i%3)*2:R[i/2]; pts.push((50+Math.cos(a)*r).toFixed(1)+','+(50+Math.sin(a)*r).toFixed(1)); }
   const P=pts.join(' '); return clashBang.svg=`<svg viewBox="0 0 100 100" aria-hidden="true"><polygon points="${P}" transform="translate(3,4)" fill="#131313"/><polygon points="${P}" fill="#d7261e" stroke="#131313" stroke-width="3" stroke-linejoin="round"/></svg>`; }
+function openCmKo(g,pd){ /* Critical Mass knockout: title, the target's portrait large, then it dissolves; the end screen follows */
+  if (!document.getElementById('cmko-css')){ const st=document.createElement('style'); st.id='cmko-css'; st.textContent=CMKO_CSS; document.head.appendChild(st); }
+  const old=document.querySelector('.cmko'); if (old) old.remove();
+  const att=pd.data.att, def=pd.data.def, P=(typeof PORTRAITS!=='undefined')&&PORTRAITS[artKey(def)];
+  const W=330, H=440, fid='cmdis'+Date.now();
+  const art=P?`<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><defs><clipPath id="${fid}c"><rect width="${W}" height="${H}" rx="16"/></clipPath>
+    <filter id="${fid}" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.028" numOctaves="3" seed="11" result="n"/>
+      <feComponentTransfer in="n" result="a1"><feFuncA type="linear" slope="4" intercept="1"/></feComponentTransfer>
+      <feComponentTransfer in="n" result="a2"><feFuncA type="linear" slope="4" intercept="1.6"/></feComponentTransfer>
+      <feComposite in="SourceGraphic" in2="a1" operator="in" result="img"/>
+      <feComposite in="a2" in2="a1" operator="out" result="edge"/>
+      <feFlood flood-color="#ffb02e"/><feComposite in2="edge" operator="in" result="glow"/>
+      <feMerge><feMergeNode in="glow"/><feMergeNode in="img"/></feMerge></filter></defs>
+    <g filter="url(#${fid})"><g clip-path="url(#${fid}c)"><image href="${P.tall}" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/><rect width="${W}" height="${H}" rx="16" fill="none" stroke="#fff" stroke-width="8"/></g></g></svg>`
+    :`<span class="noart">${initials(def.name)}</span>`;
+  const el=document.createElement('div'); el.className='cmko'; el.setAttribute('role','dialog'); el.setAttribute('aria-label',`Critical Mass triggered: ${def.name} is defeated`);
+  el.innerHTML=`<h2>Critical Mass<br>Triggered<small>${esc(att.name)} strikes ${esc(def.name)}</small></h2><div class="cmko-pic">${art}<i class="cmko-flash"></i></div>`;
+  document.body.appendChild(el); requestAnimationFrame(()=>el.classList.add('on'));
+  el.addEventListener('click',()=>cmKoGo()); el.tabIndex=-1; el.focus(); el.addEventListener('keydown',e=>{ if (e.key==='Escape'||e.key==='Enter'||e.key===' ') cmKoGo(); });
+  const wait=ms=>new Promise(r=>setTimeout(r,ms)), h2=el.querySelector('h2'), pic=el.querySelector('.cmko-pic'), fl=el.querySelector('.cmko-flash');
+  const anim=!RMQ.matches && Element.prototype.animate;
+  (async()=>{
+    if (anim){ h2.animate([{transform:'scale(2.4)',opacity:0},{transform:'scale(.94)',opacity:1,offset:.7},{transform:'scale(1)',opacity:1}],{duration:420,easing:'ease-out',fill:'both'});
+      pic.animate([{transform:'scale(.6)',opacity:0},{transform:'scale(1)',opacity:1}],{duration:450,delay:150,easing:'cubic-bezier(.2,.8,.3,1.2)',fill:'both'}); }
+    await wait(anim?900:400); if (!el.isConnected) return;
+    if (anim){ fl.animate([{opacity:0},{opacity:.85,offset:.1},{opacity:0}],{duration:380}); pic.animate([{transform:'translate(0,0)'},{transform:'translate(-12px,4px) rotate(-1.5deg)'},{transform:'translate(10px,-3px) rotate(1deg)'},{transform:'translate(-6px,0)'},{transform:'translate(0,0)'}],{duration:420}); }
+    await wait(anim?450:300); if (!el.isConnected) return;
+    const funcs=el.querySelectorAll('feFuncA'), dur=anim?1900:900, t0=performance.now();
+    await new Promise(res=>{ const step=()=>{ if (!el.isConnected) return res(); const k=Math.min(1,(performance.now()-t0)/dur), e=k*k*(3-2*k), i=1-e*4.6; /* erase the lowest-noise pixels first, with a burning edge */
+      if (funcs.length){ funcs[0].setAttribute('intercept',i.toFixed(3)); funcs[1].setAttribute('intercept',(i+0.6).toFixed(3)); } else pic.style.opacity=String(1-k);
+      if (anim) pic.style.transform=`translateY(${-e*18}px) scale(${1+e*.04})`;
+      if (k<1) requestAnimationFrame(step); else res(); }; step(); });
+    await wait(350); cmKoGo(); })(); }
+function cmKoGo(){ if (UI.pending && UI.pending.type==='cmko'){ UI.endFast=true; UI.resolve(true); } const el=document.querySelector('.cmko'); if (el) setTimeout(()=>{ el.classList.remove('on'); setTimeout(()=>el.remove(),300); },700); /* the end screen fades in over it */ }
 function openClash(g,pd){ /* damage popup: computer on top, you below; each bang slams into the other side's picture */
   if (!document.getElementById('clash-css')){ const st=document.createElement('style'); st.id='clash-css'; st.textContent=CLASH_CSS; document.head.appendChild(st); }
   const old=document.querySelector('.clash'); if (old) old.remove();
@@ -2832,6 +2878,7 @@ function actionHtml(g){
     case 'upgrades': return `<h3>Wonder Woman upgrades</h3><p>Select two upgrade cards. They stay active all game.</p><div class="btns col">${d.options.map(o=>`<button class="${UI.up.includes(o.id)?'on':''}" data-a="up" data-v="${o.id}">${esc(o.label)}</button>`).join('')}</div><div class="btns"><button class="pri" data-a="upok" ${UI.up.length===2?'':'disabled'}>Confirm</button></div>`;
     case 'combat': return combatHtml(g,p,d);
     case 'clayIntro': return `<h3>Clayface changes Combat</h3><p>There's no damage pool this game. Attacks and responses resolve one at a time.</p><div class="btns"><button class="pri" data-a="clayok">Start Combat</button></div>`;
+    case 'cmko': return `<h3>Critical Mass triggered</h3><div class="btns"><button class="pri" data-a="cmkogo">Continue</button></div>`;
     case 'clash': return `<h3>Damage</h3><p>See how much damage each side is dealing.</p><div class="btns"><button class="pri" data-a="clashgo">Continue</button></div>`;
     case 'recap': return `<h3>Recovery</h3><p>See what each player drew and gained this Watchtower.</p><div class="btns"><button class="pri" data-a="recapgo">Continue</button></div>`;
     case 'crisis': return `<h3>Crisis triggered</h3><p>You skip Combat this turn and go to Resupply.</p><div class="btns"><button class="pri" data-a="crisisgo">Go to Resupply</button></div>`;
@@ -2992,6 +3039,7 @@ function onAct(g,a,v,el){
     case 'crisisgo': crisisGo(); return;
     case 'recapgo': recapGo(); return;
     case 'clashgo': clashGo(); return;
+    case 'cmkogo': cmKoGo(); return;
     case 'buydone': UI.resolve(null); return;
     case 'ar': { const id=+v; const i=UI.ar.indexOf(id); if (i>=0) UI.ar.splice(i,1); else if (UI.ar.length<2) UI.ar.push(id); render(); return; }
     case 'arok': UI.resolve(UI.ar.slice()); return;
