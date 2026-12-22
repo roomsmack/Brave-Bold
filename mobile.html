@@ -854,7 +854,7 @@ class Game {
       if (this.canUse(p,'MechanoMen')) r.push({id:'mech',label:'Mechano-Men: prevent 2',prevent:2,mk:'MechanoMen',multi:p.mk.MechanoMen});
       const sh=unalloc.filter(t=>t.t==='SH').length; for (let i=0;i<sh;i++) r.push({id:'sh'+i,label:'Apokoliptian Shield token: prevent 2',prevent:2,tokT:'SH'});
       const sf=unalloc.filter(t=>t.t==='SF').length; for (let i=0;i<Math.min(sf,3);i++) r.push({id:'sf'+i,label:'Speedforce: prevent 2',prevent:2,tokT:'SF'});
-      if (p.cards && p.def.key==='batman'){ const sp=p.cards.filter(c=>c.id==='smoke').length; if (sp && p.st.gadgetsPlayed<3) r.push({id:'smoke',label:'Smoke Pellet: reduce by 2',prevent:2,card:'smoke'}); }
+      if (p.cards && p.def.key==='batman'){ const sp=p.cards.filter(c=>c.id==='smoke').length; for (let i=0;i<sp;i++) r.push({id:'smoke'+i,label:'Smoke Pellet: reduce by 2',prevent:2,card:'smoke'}); } /* each pellet in hand can be played; 3 is a hand limit, not a play limit */
       if (o && (o.isPool||o.isAttack) && this.canUse(p,'LivingClay')) r.push({id:'lc',label:'Living Clay: absorb all damage from this attack',all:true,mk:'LivingClay'});
     }
     return r;
@@ -1139,7 +1139,7 @@ class Game {
           options:[{id:'combat',label:'Their unused Combat tokens deal no damage this turn'},{id:'buy',label:'They may purchase one fewer token this turn'}]});
         if (u && await this.targetedSpecial(p,o,'Bracelets')){ if (u==='buy'){ o.st.buyLimit--; this.log(`${o.name} may buy one fewer token this turn`,'info'); } else { o.st.bracelets=true; this.log(`${o.name}'s unused Combat tokens won't add damage`,'info'); } } }
       // Electro-pulse
-      if (p.def.key==='batman' && p.cards.some(c=>c.id==='electro') && p.st.gadgetsPlayed<3 && !o.st.crisis && o.draw.length && !this.T.noSpecials){
+      if (p.def.key==='batman' && p.cards.some(c=>c.id==='electro') && !o.st.crisis && o.draw.length && !this.T.noSpecials){
         const u=await this.ask(p,'react',{title:`Play Electro-pulse? ${o.name} must return their last drawn token (${tokName(o.draw[o.draw.length-1])}) to their bag.`,kind:'electro'});
         if (u){ this.playGadget(p,p.cards.findIndex(c=>c.id==='electro')); const t=o.draw.pop(); o.bag.push(t); this.log(`${o.name} returns ${tokName(t)} to their bag`,'info'); }
       }
@@ -1189,7 +1189,7 @@ class Game {
     if (this.card && this.card.combatEnd) await this.card.combatEnd(this);
     for (const p of this.order()) if (!p.defeated && p.def.combatEnd) await p.def.combatEnd(this,p);
     // contingency
-    for (const p of this.order()) if (!p.defeated && !p.st.crisis && p.def.key==='batman' && p.cards.some(c=>c.id==='contingency') && p.st.gadgetsPlayed<3 && !this.T.noSpecials){
+    for (const p of this.order()) if (!p.defeated && !p.st.crisis && p.def.key==='batman' && p.cards.some(c=>c.id==='contingency') && !this.T.noSpecials){
       const un=p.draw.filter(t=>!this.isAllocated(p,t)&&!isCrisisTok(t));
       if (un.length){ const opts=un.map(t=>({id:t.id,label:tokName(t)})); const pick=await this.choose(p,'Contingency: store an unused token for next turn?',opts,{optional:true});
         if (pick){ this.playGadget(p,p.cards.findIndex(c=>c.id==='contingency')); const t=un.find(x=>x.id===pick); p.draw.splice(p.draw.indexOf(t),1); p.st.contingency=[t]; this.log(`${p.name} stores ${tokName(t)} on Contingency`,'info'); } } }
@@ -1690,14 +1690,15 @@ const BATMAN = defaults({
   async recovery(g,p){ const d=await recoveryDraw(g,p,4); const h=cnt(d,'Cr')*3; const healed=h?g.heal(p,h,'recovery',{effect:true}):0;
     const a=cnt(d,'A'); if (a) g.gain(p,'Strategist',a); const r=cnt(d,'R'); if (r>=2) await gadgetDraw(g,p,Math.floor(r/2),'top'); returnAll(g,p,d); return {healed}; },
   async combatStart(g,p){ // grapple gun before allocation
-    while (p.cards.some(c=>c.id==='grapple') && p.st.gadgetsPlayed<3 && !g.T.noSpecials){ const u=await g.ask(p,'react',{title:'Play Grapple Gun (+1 Agility bonus this turn)?',kind:'grapple'}); if(!u) break; g.playGadget(p,p.cards.findIndex(c=>c.id==='grapple')); p.st.bonusUnits.push({c:'A'}); }
+    while (p.cards.some(c=>c.id==='grapple') && !g.T.noSpecials){ const u=await g.ask(p,'react',{title:'Play Grapple Gun (+1 Agility bonus this turn)?',kind:'grapple'}); if(!u) break; g.playGadget(p,p.cards.findIndex(c=>c.id==='grapple')); p.st.bonusUnits.push({c:'A'}); }
   },
   async combatOptions(g,p){
     const o=g.opp(p);
     if (g.canUse(p,'ExplosiveBatarang')){ let n=p.mk.ExplosiveBatarang; while(n-->0){ const u=await g.ask(p,'react',{title:'Use Explosive Batarang (3 indefensible damage)?',kind:'eb'}); if(!u) break; if (await g.targetedSpecial(p,o,'ExplosiveBatarang')) p.st.sepAttacks.push({amt:3,indef:true,label:'Explosive Batarang',tag:'eb'}); } }
-    while (p.cards.some(c=>c.id==='batarang') && p.st.gadgetsPlayed<3 && !g.T.noSpecials){ const u=await g.ask(p,'react',{title:'Play a Batarang (+2 damage to your damage pool)?',kind:'batarang'}); if(!u) break; g.playGadget(p,p.cards.findIndex(c=>c.id==='batarang')); p.st.comps.push({src:'Batarang',amt:2,tag:'gadget:batarang'}); }
+    const dealing=()=> (p.st.comps||[]).some(c=>c.tp||c.amt>0) || (p.st.sepAttacks||[]).length>0 || (p.st.chosen||[]).some(s=>s.isFin) || (!p.st.bracelets && !p.st.lassoed && g.unusedCombatUnits(p)>0); /* Batarang: you must already be dealing damage */
+    while (p.cards.some(c=>c.id==='batarang') && !g.T.noSpecials && dealing()){ const u=await g.ask(p,'react',{title:'Play a Batarang (+2 damage to your damage pool)?',kind:'batarang'}); if(!u) break; g.playGadget(p,p.cards.findIndex(c=>c.id==='batarang')); p.st.comps.push({src:'Batarang',amt:2,tag:'gadget:batarang'}); }
     // resolve TP X now (after gadgets)
-    for (const c of p.st.comps) if (c.tp){ let r=0; p.draw.forEach(t=>{ if(t.t==='R') r+=(t.k==='x2'?2:1); }); r+=(p.st.resBonus||0)+(p.st.resAbil||0); c.amt=r+p.st.gadgetsPlayed; g.log(`Tactical Payback X = ${c.amt}`,'info'); }
+    for (const c of p.st.comps) if (c.tp){ let r=0; p.draw.forEach(t=>{ if(t.t==='R') r+=(t.k==='x2'?2:1); }); r+=(p.st.resBonus||0)+(p.st.resAbil||0)+(p.st.resAdj||0)+(g.T.cardRes||0); c.amt=Math.max(0,r)+p.st.gadgetsPlayed; /* resources as the resource pool counts them, so Gotham Skyline lowers X */ g.log(`Tactical Payback X = ${c.amt}`,'info'); }
   },
   shopExtras(g,p){ return p.st.gdeck.length? [{key:'gadget',label:'Gadget card',cost:2,notToken:true,buy:async(g,p)=>{ await gadgetDraw(g,p,1,'top'); }}]:[]; },
   challenges:[
@@ -2196,7 +2197,7 @@ const AI = {
     if (typeof LX_NOTE!=='undefined' && a.id==='lx_te') return -50;
     let v=0;
     if (a.cf){ const o=g.opp(p); v=8; }
-    else if (a.dmgv==='X'){ if (a.id==='bm_tp'){ let r=0; p.draw.forEach(t=>{ if(t.t==='R') r+=(t.k==='x2'?2:1); }); v=r+(p.st.resBonus||0)+(p.st.gadgetsPlayed||0); } else if (a.id==='cf_cl') v=params.x||1; else if (a.id==='cf_rs') v=(g.T.clay?p.st.justTaken:p.st.prevTaken)||0; }
+    else if (a.dmgv==='X'){ if (a.id==='bm_tp'){ let r=0; p.draw.forEach(t=>{ if(t.t==='R') r+=(t.k==='x2'?2:1); }); v=Math.max(0,r+(p.st.resBonus||0)+(p.st.resAdj||0)+(g.T.cardRes||0))+(p.st.gadgetsPlayed||0); } else if (a.id==='cf_cl') v=params.x||1; else if (a.id==='cf_rs') v=(g.T.clay?p.st.justTaken:p.st.prevTaken)||0; }
     else v = a.dmgv||0;
     const txt=a.text||'';
     const gains=(txt.match(/\+[A-Z]/g)||[]).length; v+=gains*1.6;
@@ -2486,7 +2487,7 @@ function infoFor(key){
   return [key,''];
 }
 const REF={
- batman:{rec:['Draw 4 tokens.','Each Crest: recover 3.','Each Agility: gain 1 Strategist.','Every 2 Resources: draw a gadget card.'],rules:['Gadget cards: hand limit 3, play up to 3 per turn. Buy a gadget for 2 resources during resupply.','Tactical Payback: X = your resources (tokens + bonuses, including Surgical Strikes’ +3), +1 per gadget played this turn.']},
+ batman:{rec:['Draw 4 tokens.','Each Crest: recover 3.','Each Agility: gain 1 Strategist.','Every 2 Resources: draw a gadget card.'],rules:['Gadget cards: hand limit 3 (play as many as you like). Buy a gadget for 2 resources during resupply.','Tactical Payback: X = your resources (tokens + bonuses, including Surgical Strikes’ +3), +1 per gadget played this turn.']},
  superman:{rec:['Draw 4 tokens.','Each Crest: recover 3.','Each Combat: deal 2 damage.','Each Yellow Sun: add a basic token to your bag for this turn.'],rules:['2 Yellow Suns may replace any 1 token when activating an ability.','Kryptonite: from turn 3, an opponent may pay 6 to add it to your bag. It counts as 2 crisis tokens when drawn.','Sun-Dipped keeps Kryptonite in your discard this reload.']},
  ww:{rec:['Draw 4 tokens.','Each Crest: recover 3.','Each Combat: deal 1 indefensible damage.','Each crisis token: gain Lasso of Truth or Bracelets of Submission.'],rules:['Choose 2 upgrade cards at setup; they stay active all game.']},
  flash:{rec:['Recover 2, then draw 3 tokens.','Each Crest or Agility: recover 2.','2 Speedforce: discard a crisis token from your arsenal for this turn.'],rules:['Speedforce: 2 = 1 Agility · 1 prevents 2 damage · 2 remove a crisis token from your meter · 3 deal 4 damage.','If you spend more than 2 Speedforce in a turn, 2 are removed at rebalancing.']},
@@ -2820,7 +2821,8 @@ function combatHtml(g,p,d){
   let uc=0, info='';
   if (sol){ sol.items.forEach((it,i)=>{ if(!sol.used[i]&&it.c==='C') uc++; });
   }
-  const est=sel.reduce((s,x,ai)=>{ const v=x.abil.dmgv; const rb=(sol && p.def.key==='lex' && typeof v==='number' && v>0)? 2*sol.assign[ai].filter(i=>sol.items[i].c==='RL').length : 0; return s+rb+(typeof v==='number'?v:(x.abil.id==='cf_cl'?(x.params.x||1):0)); },0);
+  const tpX=()=>{ let r=0; p.draw.forEach(t=>{ if(t.t==='R') r+=(t.k==='x2'?2:1); }); return Math.max(0,r+(p.st.resBonus||0)+(sel.some(y=>y.abil.id==='bm_ss')?3:0)+(p.st.resAdj||0)+(g.T.cardRes||0))+(p.st.gadgetsPlayed||0); }; /* Tactical Payback's X so far */
+  const est=sel.reduce((s,x,ai)=>{ const v=x.abil.id==='bm_tp'?tpX():x.abil.dmgv; const rb=(sol && p.def.key==='lex' && typeof v==='number' && v>0)? 2*sol.assign[ai].filter(i=>sol.items[i].c==='RL').length : 0; return s+rb+(typeof v==='number'?v:(x.abil.id==='cf_cl'?(x.params.x||1):0)); },0);
   info = (UI.cs.note?`<span class="bad">${UI.cs.note}</span> `:'') + (ok? `Unused Combat: <b>${uc}</b> · listed damage <b>${est}</b>` : `<span class="bad">You can't pay for this combination with your current draw.</span>`);
   const lasso = p.st.lassoed? `<p class="warn">Lasso of Truth: only ${esc((d.abilities.find(a=>a.id===p.st.lassoed)||{}).name||'')} may deal damage this turn.</p>`:'';
   const limit = (p.st.limitOne? `<p class="warn">Crisis turn: you may activate one ability.</p>`:'') + relicHint(g,p);
