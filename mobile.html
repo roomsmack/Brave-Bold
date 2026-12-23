@@ -1428,7 +1428,7 @@ class Game {
     let ucDmg = uc*perC;
     if (this.card && this.card.key==='ww_4') ucDmg=Math.min(3,ucDmg);
     if (this.card && this.card.key==='ds_4' && ucDmg>0){ p.st.ds4heal = p.st.ds4heal||0; }
-    if (ucDmg>0) comps.push({src:'unused Combat', amt:ucDmg, indef:!!(this.card&&this.card.key==='sg_4'), tag:'combat', unpreventable:!!(this.card&&this.card.key==='bm_4')});
+    if (ucDmg>0) comps.push({src:'unused Combat', n:uc, amt:ucDmg, indef:!!(this.card&&this.card.key==='sg_4'), tag:'combat', unpreventable:!!(this.card&&this.card.key==='bm_4')});
     if (p.st.dmgBonus) comps.push({src:'bonus',amt:p.st.dmgBonus,tag:'bonus'});
     // Lasso restriction
     if (p.st.lassoed){ let keepId=p.st.lassoed;
@@ -1450,10 +1450,13 @@ class Game {
     const o=this.opp(p); const s={p, total:0, parts:[], crisis:!!p.st.crisis, out:!!p.defeated, hp:p.hp, max:p.maxHp};
     if (p.defeated || p.st.crisis || !o || o.defeated) return s;
     const pool=p.st.pool, pt=pool?(pool.halved!==undefined?pool.halved:pool.total):0;
-    if (pt>0) s.parts.push(['Damage pool',pt]);
+    if (pt>0){ const by=new Map(); /* show where the pool comes from, unused Combat by name */
+      for (const c of (pool.comps||[])){ if (!(c.amt>0)) continue; const k=c.tag==='combat'?'unused Combat':c.tag==='bonus'?'Bonus':c.src.replace(/^unused /,'Unused '); const e=by.get(k)||{amt:0,n:0}; e.amt+=c.amt; e.n+=(c.n||0); by.set(k,e); }
+      const pp=[...by].map(([k,e])=>k==='unused Combat'?['Unused Combat',e.amt,'uc',e.n]:[k,e.amt]); const ps=pp.reduce((t,x)=>t+x[1],0);
+      if (!pp.length || ps!==pool.total) s.parts.push(['Damage pool',pt]); else { s.parts.push(...pp); if (pt!==ps) s.halved=[ps,pt]; } }
     for (const a of (p.st.sepAttacks||[])) if (a.amt>0) s.parts.push([a.label||'Attack',a.amt]);
     const fs=(p.st.chosen||[]).find(x=>x.isFin); if (fs && fs.finDmg>0) s.parts.push([fs.abil.name,fs.finDmg]);
-    s.total=s.parts.reduce((t,x)=>t+x[1],0); return s; }
+    s.total=s.parts.reduce((t,x)=>t+x[1],0)-(s.halved?s.halved[0]-s.halved[1]:0); return s; }
   async resolveAttacks(p,o){
     const pool=p.st.pool;
     if (pool && pool.total>0){
@@ -2672,6 +2675,12 @@ const CLASH_CSS=`.clash{position:fixed; inset:0; z-index:45; display:grid; place
 .cl-bang b{position:absolute; inset:0; display:grid; place-items:center; color:#fff; font-weight:900; font-size:clamp(34px,8vh,70px); letter-spacing:-.02em; text-shadow:3px 3px 0 #131313,-2px -2px 0 #131313,2px -2px 0 #131313,-2px 2px 0 #131313,0 3px 0 #131313}
 .clash.anim .cl-bang{opacity:0}
 .cl-parts{font-size:12px; color:var(--muted,#6a6965); line-height:1.35; max-width:100%}
+.cl-brk{display:flex; flex-wrap:wrap; justify-content:center; gap:5px; max-width:100%}
+.cl-pt{display:inline-flex; align-items:center; gap:5px; padding:2px 8px 2px 6px; border:1.5px solid var(--line,#d9d8d3); border-radius:999px; background:var(--paper,#fff); font-size:12px; line-height:1.2; color:var(--ink,#131313)}
+.cl-pt b{font-weight:900; font-variant-numeric:tabular-nums}
+.cl-pt.uc{border-color:#d7261e; background:#fdecea; font-weight:700}
+.cl-pt.uc b{color:#b3140d}
+.cl-pt .tk{width:18px; height:18px; flex:none}
 .cl-none{font-size:14px; font-weight:700; color:var(--muted,#6a6965); text-transform:uppercase; letter-spacing:.08em}
 .cl-mid{position:relative; display:flex; align-items:center; gap:10px; height:56px; padding:0 14px}
 .cl-mid:before,.cl-mid:after{content:""; flex:1; height:3px; background:var(--ink,#131313)}
@@ -2681,7 +2690,7 @@ const CLASH_CSS=`.clash{position:fixed; inset:0; z-index:45; display:grid; place
 .cl-go button.pri{padding:12px 30px; font-size:14px}
 .clash.done .cl-go{opacity:1; transform:translate(-50%,-50%) scale(1); pointer-events:auto}
 .clash.done .cl-lbl{opacity:0}
-@media (max-width:420px){ .cl-half{gap:8px; padding:10px} .cl-parts{font-size:11px} }`;
+@media (max-width:420px){ .cl-half{gap:8px; padding:10px} .cl-parts{font-size:11px} .cl-pt{font-size:11px; padding:1px 7px 1px 5px} .cl-pt .tk{width:16px; height:16px} }`;
 const CMKO_CSS=`.cmko{position:fixed; inset:0; z-index:46; display:grid; grid-template-rows:auto minmax(0,1fr); justify-items:center; align-items:center; gap:clamp(10px,3vh,28px); padding:max(clamp(18px,5vh,56px),env(safe-area-inset-top,0px)) 16px max(18px,env(safe-area-inset-bottom,0px)); background:radial-gradient(circle at 50% 55%,#3a0d0a 0%,#120403 60%,#000 100%); color:#fff; font-family:var(--f,Inter,Arial,sans-serif); overflow:hidden; opacity:0; transition:opacity .25s ease; cursor:pointer}
 .cmko.on{opacity:1}
 .cmko h2{margin:0; text-align:center; line-height:.92; font-weight:900; text-transform:uppercase; letter-spacing:.01em; font-size:clamp(38px,9vw,96px); color:#fff; text-shadow:0 0 18px rgba(255,90,40,.75),4px 4px 0 #d7261e,8px 8px 0 #131313}
@@ -2888,7 +2897,10 @@ function openClash(g,pd){ /* damage popup: computer on top, you below; each bang
     const sp=b.querySelector('span'), t0=performance.now(), tick=()=>{ const k=Math.min(1,(performance.now()-t0)/450); sp.textContent=`${Math.round(from+(to-from)*k)} / ${mx}`; if (k<1 && b.isConnected) requestAnimationFrame(tick); }; tick(); };
   const half=(p,pos)=>{ const s=S(p);
     const d=s.dealt||0, saved=Math.max(0,(s.total||0)-d);
-    const note=saved?`<div class="cl-parts">${s.total} incoming, ${saved} prevented</div>`:(s.parts.length>1?`<div class="cl-parts">${s.parts.map(([n,v])=>`${esc(n)} ${v}`).join(' · ')}</div>`:'');
+    const part=([n,v,k,c])=>k==='uc'?`<span class="cl-pt uc">${unitChip('C')}<span>${c?`${c} unused Combat token${c===1?'':'s'}`:'Unused Combat'}</span><b>${v}</b></span>`:`<span class="cl-pt"><span>${esc(n)}</span><b>${v}</b></span>`;
+    const brk=(s.parts.length>1 || s.parts.some(x=>x[2]==='uc'))?`<div class="cl-brk">${s.parts.map(part).join('')}</div>`:'';
+    const extra=[s.halved?`pool halved ${s.halved[0]} → ${s.halved[1]}`:'', saved?`${s.total} incoming, ${saved} prevented`:''].filter(Boolean).join(' · ');
+    const note=brk+(extra?`<div class="cl-parts">${extra}</div>`:'');
     const hit=d>0?`<div class="cl-bang" role="img" aria-label="${esc(p.name)} deals ${d} damage">${clashBang()}<b>${d}</b></div>${note}`
       :`<div class="cl-none">${s.crisis?'Crisis: no attack':s.total>0?'Blocked':'No damage'}</div>${s.total>0?note:''}`;
     return `<div class="cl-half cl-${pos}"><div class="cl-pic">${pic(p)}<i class="cl-flash"></i>${bar(p)}<div class="cl-name"><span>${p===me?'You':'Computer'}</span><b>${esc(p.name)}</b></div></div><div class="cl-hit">${hit}</div></div>`; };
