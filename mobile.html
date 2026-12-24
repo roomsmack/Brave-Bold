@@ -900,7 +900,7 @@ class Game {
   applyHp(att, def, amt, o){
     o=o||{};
     if (def.down||def.defeated) return 0;
-    if (this.T.clashHit && att && amt>0) this.T.clashHit[att.idx]+=amt; /* for the damage popup */
+    if (this.T.clashHit && att && amt>0){ this.T.clashHit[att.idx]+=amt; /* for the damage popup */ if (this.T.clashGrp){ const k=att.idx+'|'+this.T.clashGrp; this.T.clashBy[k]=(this.T.clashBy[k]||0)+amt; } }
     let dealt=0;
     // Lobo Czarnian
     if (def.def.key==='lobo' && (def.mk.Czarnian||0)>0 && def.hp-amt<=1 && !this.T.noSpecials){
@@ -1257,7 +1257,7 @@ class Game {
     // defender-side pool modifiers (Too Fast)
     for (const p of this.order()){ const o=this.opp(p); if (p.defeated||p.st.crisis||o.defeated) continue; if (o.def.poolDefense) await o.def.poolDefense(this,o,p); }
     /* damage popup: shown to the person once defenses are chosen and the damage has landed */
-    const clashMe=this.players.find(x=>x.human), clashPlan=(clashMe && this.ui)? this.players.map(p=>this.clashSide(p)) : null; this.T.clashHit=[0,0];
+    const clashMe=this.players.find(x=>x.human), clashPlan=(clashMe && this.ui)? this.players.map(p=>this.clashSide(p)) : null; this.T.clashHit=[0,0]; this.T.clashBy={}; this.T.clashGrp=null;
     // resolve damage in player order
     for (const p of this.order()){
       if (p.defeated || p.st.crisis || this.over) continue;
@@ -1265,8 +1265,10 @@ class Game {
       await this.resolveAttacks(p,o);
       if (this.over) break;
     }
-    const clashHit=this.T.clashHit; this.T.clashHit=null;
-    if (clashPlan && !this.T.cmKO && clashPlan.some(x=>x.total>0)){ clashPlan.forEach(x=>{ x.dealt=clashHit[x.p.idx]||0; x.hpNow=x.p.hp; }); await this.ask(clashMe,'clash',{sides:clashPlan, order:this.order()}); }
+    const clashHit=this.T.clashHit, clashBy=this.T.clashBy; this.T.clashHit=null; this.T.clashGrp=null;
+    if (clashPlan && !this.T.cmKO && clashPlan.some(x=>x.total>0)){ clashPlan.forEach(x=>{ x.dealt=clashHit[x.p.idx]||0; x.hpNow=x.p.hp; const t=this.opp(x.p), ko=t.defeated||t.down||t.hp<=0;
+      x.ko=!x.dealt && (x.p.defeated||x.p.down||x.p.hp<=0); /* knocked out before attacking */
+      (x.groups||[]).forEach(gr=>{ gr.prev=(ko||x.ko)?0:Math.max(0,gr.amt-(clashBy[x.p.idx+'|'+gr.g]||0)); }); }); await this.ask(clashMe,'clash',{sides:clashPlan, order:this.order()}); }
     if (this.over) return;
     }
     // end of combat
@@ -1500,35 +1502,36 @@ class Game {
     this.log(`Cosmic Foresight sets ${p.name}'s damage pool to ${tgt} (matching ${o.name})`,'pool');
   }
   clashSide(p){ /* what p is about to deal this Combat: damage pool, separate attacks and finisher */
-    const o=this.opp(p); const s={p, total:0, parts:[], crisis:!!p.st.crisis, out:!!p.defeated, hp:p.hp, max:p.maxHp};
+    const o=this.opp(p); const s={p, total:0, parts:[], groups:[], crisis:!!p.st.crisis, out:!!p.defeated, hp:p.hp, max:p.maxHp};
     if (p.defeated || p.st.crisis || !o || o.defeated) return s;
     const pool=p.st.pool, pt=pool?(pool.halved!==undefined?pool.halved:pool.total):0;
     if (pt>0){ const by=new Map(); /* show where the pool comes from, unused Combat by name */
       for (const c of (pool.comps||[])){ if (!(c.amt>0)) continue; const k=c.tag==='combat'?'unused Combat':c.tag==='bonus'?'Bonus':c.src.replace(/^unused /,'Unused '); const e=by.get(k)||{amt:0,n:0}; e.amt+=c.amt; e.n+=(c.n||0); by.set(k,e); }
-      const pp=[...by].map(([k,e])=>k==='unused Combat'?['Unused Combat',e.amt,'uc',e.n]:[k,e.amt]); const ps=pp.reduce((t,x)=>t+x[1],0);
-      if (!pp.length || ps!==pool.total) s.parts.push(['Damage pool',pt]); else { s.parts.push(...pp); if (pt!==ps) s.halved=[ps,pt]; } }
-    for (const a of (p.st.sepAttacks||[])) if (a.amt>0) s.parts.push([a.label||'Attack',a.amt]);
-    const fs=(p.st.chosen||[]).find(x=>x.isFin); if (fs && fs.finDmg>0) s.parts.push([fs.abil.name,fs.finDmg]);
-    s.total=s.parts.reduce((t,x)=>t+x[1],0)-(s.halved?s.halved[0]-s.halved[1]:0); return s; }
+      const pp=[...by].map(([k,e])=>k==='unused Combat'?['Unused Combat',e.amt,'uc',e.n]:k==='Cosmic Foresight'?['Cosmic Foresight',e.amt,'cf',o.name]:[k,e.amt]); const ps=pp.reduce((t,x)=>t+x[1],0);
+      const gp={g:'pool',kind:'pool',amt:pt,parts:(!pp.length||ps!==pool.total)?[]:pp}; if (gp.parts.length && pt!==ps) gp.halved=ps; s.groups.push(gp); }
+    (p.st.sepAttacks||[]).forEach((a,i)=>{ if (a.amt>0) s.groups.push({g:'sep'+i,kind:'sep',label:a.label||'Attack',amt:a.amt}); });
+    const fs=(p.st.chosen||[]).find(x=>x.isFin); if (fs && fs.finDmg>0) s.groups.push({g:'fin',kind:'fin',label:fs.abil.name,amt:fs.finDmg});
+    s.total=s.groups.reduce((t,x)=>t+x.amt,0); return s; }
   async resolveAttacks(p,o){
     const pool=p.st.pool;
     if (pool && pool.total>0){
       if (pool.total>0){
         // deal as one attack
-        await this.dealPool(p,o,pool);
+        this.T.clashGrp='pool'; await this.dealPool(p,o,pool);
       }
     }
     if (this.over) return;
     if (this.over) return;
     // separate attacks
-    for (const a of p.st.sepAttacks){ if (o.defeated||this.over) break; await this.damage(p,o,a.amt,{indef:a.indef,label:a.label,tag:a.tag,tagName:a.label}); }
+    for (const [ai,a] of p.st.sepAttacks.entries()){ if (o.defeated||this.over) break; this.T.clashGrp='sep'+ai; await this.damage(p,o,a.amt,{indef:a.indef,label:a.label,tag:a.tag,tagName:a.label}); }
+    this.T.clashGrp=null;
     if (this.over||o.defeated) return;
     if (p.st.critMass){ this.log(`${o.name} is struck by Critical Mass`,'dmg'); if (o.down){ this.log(`${o.name} is already at 0 this turn, so Critical Mass has no effect until they recover`,'info'); } else { if (o.injured){ o.defeated=true; this.log(`${o.name} is defeated!`,'dmg'); this.checkDefeat(); } else { o.injured=true; this.log(`${o.name} is immediately injured`,'dmg'); this.applyHp(p,o,o.hp,{indef:true,label:'Critical Mass'}); }
       if (o.defeated){ this.T.cmKO=true; const me=this.players.find(x=>x.human); if (me && this.ui) await this.ask(me,'cmko',{att:p, def:o}); } /* Critical Mass popup, then the end screen */ }
       if (this.over || o.defeated) return; }
     // finisher
     const fs=p.st.chosen.find(s=>s.isFin);
-    if (fs && fs.finDmg>0){ await this.damage(p,o,fs.finDmg,{label:fs.abil.name,tag:'fin',tagName:fs.abil.name,indef:fs.finIndef}); }
+    if (fs && fs.finDmg>0){ this.T.clashGrp='fin'; await this.damage(p,o,fs.finDmg,{label:fs.abil.name,tag:'fin',tagName:fs.abil.name,indef:fs.finIndef}); this.T.clashGrp=null; }
   }
   reducePool(pool, n){ while (n>0 && pool.comps.length){ const c=pool.comps[pool.comps.length-1]; const r=Math.min(c.amt,n); c.amt-=r; n-=r; if(!c.amt) pool.comps.pop(); } pool.total=pool.comps.reduce((s,c)=>s+c.amt,0); }
   async dealPool(p,o,pool){
@@ -2731,6 +2734,16 @@ const CLASH_CSS=`.clash{position:fixed; inset:0; z-index:45; display:grid; place
 .cl-brk{display:flex; flex-wrap:wrap; justify-content:center; gap:5px; max-width:100%}
 .cl-pt{display:inline-flex; align-items:center; gap:5px; padding:2px 8px 2px 6px; border:1.5px solid var(--line,#d9d8d3); border-radius:999px; background:var(--paper,#fff); font-size:12px; line-height:1.2; color:var(--ink,#131313)}
 .cl-pt b{font-weight:900; font-variant-numeric:tabular-nums}
+.cl-brkall{display:flex; flex-direction:column; align-items:center; gap:6px; max-width:100%}
+.cl-grp{display:flex; flex-direction:column; align-items:center; gap:4px; padding:5px 8px 6px; border:1.5px dashed var(--line,#d9d8d3); border-radius:12px; max-width:100%}
+.cl-gl{font-size:11px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; color:var(--muted,#6a6965); display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px}
+.cl-gl b{color:var(--ink,#131313); font-size:13px; letter-spacing:0} .cl-gl span{text-transform:none; letter-spacing:0; font-weight:600}
+.cl-out{display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px; max-width:100%}
+.cl-pt i{display:block; font-style:normal; font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--muted,#6a6965); margin-top:1px}
+.cl-pt.fin{border-color:#c79a1e; background:#fdf6df} .cl-pt.sep{border-style:dashed}
+.cl-pt.cf{border-color:#5a3b8c; background:#f1ecf8; color:#3c2563; font-weight:700}
+.cl-pt em{font-style:normal} .cl-sm{display:none !important}
+.cl-prev{font-size:11px; font-weight:800; color:#2e7d4f; background:#e7f5ec; border-radius:999px; padding:1px 7px; text-transform:none; letter-spacing:0}
 .cl-pt.uc{border-color:#d7261e; background:#fdecea; font-weight:700}
 .cl-pt.uc b{color:#b3140d}
 .cl-pt .tk{width:18px; height:18px; flex:none}
@@ -2743,6 +2756,10 @@ const CLASH_CSS=`.clash{position:fixed; inset:0; z-index:45; display:grid; place
 .cl-go button.pri{padding:12px 30px; font-size:14px}
 .clash.done .cl-go{opacity:1; transform:translate(-50%,-50%) scale(1); pointer-events:auto}
 .clash.done .cl-lbl{opacity:0}
+@media (max-width:560px){ .cl-lg{display:none !important} .cl-sm{display:inline !important}
+  .cl-hit:has(.cl-brkall) .cl-bang{width:min(100%,15vh,140px)} .cl-hit:has(.cl-brkall) .cl-bang b{font-size:clamp(28px,5.5vh,50px)} .cl-hit{gap:5px}
+  .cl-brkall{gap:4px} .cl-grp{flex-direction:row; flex-wrap:wrap; justify-content:center; padding:3px 6px; gap:4px; border-radius:10px} .cl-gl{font-size:10px; gap:4px} .cl-gl b{font-size:12px}
+  .cl-pt i.cl-sm{display:inline !important; margin:0 0 0 4px; font-size:9px} .cl-prev{font-size:10px} }
 @media (max-width:420px){ .cl-half{gap:8px; padding:10px} .cl-parts{font-size:11px} .cl-pt{font-size:11px; padding:1px 7px 1px 5px} .cl-pt .tk{width:16px; height:16px} }`;
 const CMKO_CSS=`.cmko{position:fixed; inset:0; z-index:46; display:grid; grid-template-rows:auto minmax(0,1fr); justify-items:center; align-items:center; gap:clamp(10px,3vh,28px); padding:max(clamp(18px,5vh,56px),env(safe-area-inset-top,0px)) 16px max(18px,env(safe-area-inset-bottom,0px)); background:radial-gradient(circle at 50% 55%,#3a0d0a 0%,#120403 60%,#000 100%); color:#fff; font-family:var(--f,Inter,Arial,sans-serif); overflow:hidden; opacity:0; transition:opacity .25s ease; cursor:pointer}
 .cmko.on{opacity:1}
@@ -2950,12 +2967,15 @@ function openClash(g,pd){ /* damage popup: computer on top, you below; each bang
     const sp=b.querySelector('span'), t0=performance.now(), tick=()=>{ const k=Math.min(1,(performance.now()-t0)/450); sp.textContent=`${Math.round(from+(to-from)*k)} / ${mx}`; if (k<1 && b.isConnected) requestAnimationFrame(tick); }; tick(); };
   const half=(p,pos)=>{ const s=S(p);
     const d=s.dealt||0, saved=Math.max(0,(s.total||0)-d);
-    const part=([n,v,k,c])=>k==='uc'?`<span class="cl-pt uc">${unitChip('C')}<span>${c?`${c} unused Combat token${c===1?'':'s'}`:'Unused Combat'}</span><b>${v}</b></span>`:`<span class="cl-pt"><span>${esc(n)}</span><b>${v}</b></span>`;
-    const brk=(s.parts.length>1 || s.parts.some(x=>x[2]==='uc'))?`<div class="cl-brk">${s.parts.map(part).join('')}</div>`:'';
-    const extra=[s.halved?`pool halved ${s.halved[0]} → ${s.halved[1]}`:'', saved?`${s.total} incoming, ${saved} prevented`:''].filter(Boolean).join(' · ');
-    const note=brk+(extra?`<div class="cl-parts">${extra}</div>`:'');
+    const prev=gr=>gr.prev>0?`<span class="cl-prev">−${gr.prev} prevented</span>`:'';
+    const part=([n,v,k,c])=>k==='uc'?`<span class="cl-pt uc">${unitChip('C')}<span>${c?`${c} unused Combat token${c===1?'':'s'}`:'Unused Combat'}</span><b>${v}</b></span>`
+      :k==='cf'?`<span class="cl-pt cf"><span><em class="cl-lg">Cosmic Foresight: matches ${esc(c)}'s pool</em><em class="cl-sm">Cosmic Foresight = ${esc(c)}'s pool</em></span></span>`:`<span class="cl-pt"><span>${esc(n)}</span><b>${v}</b></span>`;
+    const grp=gr=>gr.kind==='pool'
+      ?`<div class="cl-grp"><div class="cl-gl">Damage pool <b>${gr.amt}</b>${gr.halved?` <span>(halved from ${gr.halved})</span>`:''}${prev(gr)}</div>${gr.parts.length?`<div class="cl-brk">${gr.parts.map(part).join('')}</div>`:''}</div>`
+      :`<div class="cl-out"><span class="cl-pt ${gr.kind}"><span>${esc(gr.label)}<i class="cl-lg">${gr.kind==='fin'?'finishing move · outside the pool':'separate attack · outside the pool'}</i><i class="cl-sm">${gr.kind==='fin'?'finisher':'separate'}</i></span><b>${gr.amt}</b></span>${prev(gr)}</div>`;
+    const note=(s.groups||[]).length?`<div class="cl-brkall">${s.groups.map(grp).join('')}</div>`:'';
     const hit=d>0?`<div class="cl-bang" role="img" aria-label="${esc(p.name)} deals ${d} damage">${clashBang()}<b>${d}</b></div>${note}`
-      :`<div class="cl-none">${s.crisis?'Crisis: no attack':s.total>0?'Blocked':'No damage'}</div>${s.total>0?note:''}`;
+      :`<div class="cl-none">${s.crisis?'Crisis: no attack':s.ko?'Knocked out first':s.total>0?'Blocked':'No damage'}</div>${s.total>0&&!s.ko?note:''}`;
     return `<div class="cl-half cl-${pos}"><div class="cl-pic">${pic(p)}<i class="cl-flash"></i>${bar(p)}<div class="cl-name"><span>${p===me?'You':'Computer'}</span><b>${esc(p.name)}</b></div></div><div class="cl-hit">${hit}</div></div>`; };
   const anim=!RMQ.matches && typeof Element!=='undefined' && Element.prototype.animate;
   const el=document.createElement('div'); el.className='clash'+(anim?' anim':''); el.setAttribute('role','dialog'); el.setAttribute('aria-label','Damage');
