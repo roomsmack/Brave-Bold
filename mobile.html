@@ -344,20 +344,74 @@ button:disabled{opacity:.45; cursor:not-allowed}
 select{font:inherit; padding:4px 6px; border-radius:4px; border:1px solid var(--line); background:var(--paper); color:var(--ink)}
 
 /* ---------- setup ---------- */
-#setup{max-width:760px; margin:32px auto; background:var(--paper); border:1.5px solid var(--ink); border-radius:var(--r); display:grid; grid-template-columns:34px minmax(0,1fr); overflow:hidden}
-#setup .vstrip span{font-size:24px}
-.sbody{padding:22px 24px; display:grid; gap:16px}
-#setup h1{font-size:42px; line-height:.95}
-#setup h1 i{font-style:normal; font-weight:400}
-#setup h1 small{display:block; font-size:15px; letter-spacing:.2em; font-weight:600; margin-top:8px}
-.pick{display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px}
-.pick label{display:grid; gap:6px; font-weight:800; font-size:11px; text-transform:uppercase; letter-spacing:.09em; color:var(--muted)}
-.pick select{font-size:15px; padding:8px; color:var(--ink); border-color:var(--ink)}
-#me-info .pn{color:var(--ink)!important; margin-top:6px}
 .startbag{display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; color:var(--ink); font-weight:600}
-.rules{font-size:13px; color:var(--muted); margin:0; padding:10px 14px 10px 30px; background:var(--grey2); border-radius:8px}
-.rules li{margin:2px 0}
-#setup .btns button.pri{padding:10px 22px; font-size:14px}
+/* character select: you (blue) and the computer (red) are always marked in their own colour */
+#setup{--you:#1565d8; --cpu:#d7261e; max-width:1120px; margin:14px auto 24px; color:var(--onbg,var(--ink))}
+.cs-head{text-align:center; margin-bottom:16px}
+.cs-dc{display:inline-block; font-weight:900; font-size:13px; letter-spacing:.2em; padding:2px 9px 2px 12px; border:2px solid currentColor; border-radius:999px; margin-bottom:8px}
+.cs-title{margin:0; font-size:clamp(40px,7vw,84px); font-weight:900; line-height:.88; text-transform:uppercase; letter-spacing:-.01em; text-shadow:0 4px 0 rgba(0,0,0,.25)}
+.cs-title i{font-style:normal; font-weight:400}
+.cs-by{margin-top:8px; font-size:13px; font-weight:800; letter-spacing:.22em; text-transform:uppercase; color:var(--onbg2,var(--muted))}
+.cs-main{display:grid; grid-template-columns:minmax(0,250px) minmax(0,1fr) minmax(0,250px); grid-template-areas:"me center cpu"; gap:22px; align-items:start}
+.cs-vs{grid-area:vs; display:none; place-items:center; align-self:center; font-weight:900; font-size:24px; font-style:italic; letter-spacing:-.02em; text-shadow:0 3px 0 rgba(0,0,0,.25)}
+.cs-slot{appearance:none; font:inherit; color:inherit; background:none; border:0; padding:0; margin:0; cursor:pointer; display:grid; gap:8px; text-align:center; min-width:0}
+.cs-slot.me{grid-area:me} .cs-slot.cpu{grid-area:cpu}
+.cs-tag{justify-self:center; border:2px solid #fff; font-size:12px; font-weight:900; letter-spacing:.16em; text-transform:uppercase; padding:4px 14px; border-radius:999px; background:var(--you); color:#fff; box-shadow:0 2px 0 rgba(0,0,0,.25)}
+.cs-slot.cpu .cs-tag{background:var(--cpu)}
+.cs-art{display:block; aspect-ratio:3/4; border-radius:14px; overflow:hidden; background:#131313; border:4px solid var(--you); box-shadow:0 0 0 3px #fff, 0 6px 0 3px rgba(0,0,0,.25); transition:box-shadow .2s, transform .2s}
+.cs-slot.cpu .cs-art{border-color:var(--cpu)}
+.cs-art img{width:100%; height:100%; object-fit:cover; object-position:50% 20%; display:block}
+.cs-q{display:grid; place-items:center; width:100%; height:100%; color:#fff; font-weight:900; font-size:clamp(40px,7vw,96px); background:repeating-linear-gradient(135deg,#1d1d1d 0 10px,#262626 10px 20px)}
+.cs-slot[aria-pressed="true"] .cs-art{box-shadow:0 0 0 4px var(--paper,#fff), 0 0 0 8px var(--you), 0 8px 0 6px rgba(0,0,0,.2); transform:translateY(-2px)}
+.cs-slot.cpu[aria-pressed="true"] .cs-art{box-shadow:0 0 0 4px var(--paper,#fff), 0 0 0 8px var(--cpu), 0 8px 0 6px rgba(0,0,0,.2)}
+.cs-slot:focus-visible{outline:3px solid var(--onbg,#131313); outline-offset:6px; border-radius:16px}
+.cs-name{display:block; font-size:clamp(18px,2.1vw,26px); font-weight:900; text-transform:uppercase; line-height:1}
+.cs-sub{display:block; font-size:12px; font-weight:700; letter-spacing:.05em; margin-top:4px; color:var(--onbg2,var(--muted)); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.cs-center{grid-area:center; background:var(--paper,#fff); color:var(--ink); border:1.5px solid var(--ink); border-radius:16px; padding:14px 16px 18px; box-shadow:0 6px 0 rgba(0,0,0,.2); min-width:0}
+.cs-prompt{margin:0 0 14px; text-align:center; font-size:18px; font-weight:900; text-transform:uppercase; letter-spacing:.08em}
+.cs-prompt .cs-cy{color:var(--you)} .cs-prompt .cs-cc{color:var(--cpu)}
+.cs-grid{display:flex; flex-wrap:wrap; justify-content:center; gap:12px}
+.cs-tile{position:relative; width:calc((100% - 36px)/4); appearance:none; font:inherit; color:inherit; background:var(--paper,#fff); border:2px solid var(--line,#d9d8d3); border-radius:12px; padding:5px 5px 6px; margin:0; cursor:pointer; display:grid; gap:5px; transition:transform .12s, box-shadow .12s, border-color .12s}
+.cs-tile img,.cs-tile .cs-q{width:100%; aspect-ratio:1; height:auto; border-radius:8px; object-fit:cover; display:block; background:#131313; font-size:34px}
+.cs-tn{font-size:12px; font-weight:900; text-transform:uppercase; line-height:1.1; text-align:center; min-height:2.2em; display:grid; place-items:center; letter-spacing:.02em}
+.cs-tile:hover{transform:translateY(-2px)}
+.cs-grid[data-mode="me"] .cs-tile:hover{border-color:var(--you)} .cs-grid[data-mode="cpu"] .cs-tile:hover{border-color:var(--cpu)}
+.cs-tile:focus-visible{outline:3px solid var(--ink); outline-offset:3px}
+.cs-tile.is-me{border-color:var(--you); box-shadow:0 0 0 3px var(--you)}
+.cs-tile.is-cpu{border-color:var(--cpu); box-shadow:0 0 0 3px var(--cpu)}
+.cs-tile.is-me.is-cpu{border-color:var(--you); box-shadow:0 0 0 3px var(--you), 0 0 0 6px var(--cpu)}
+.cs-b{position:absolute; top:-9px; z-index:1; display:none; font-size:10px; font-weight:900; letter-spacing:.1em; text-transform:uppercase; padding:2px 8px; border-radius:999px; color:#fff; box-shadow:0 1px 0 rgba(0,0,0,.3)}
+.cs-b.me{left:-6px; background:var(--you)} .cs-b.cpu{right:-6px; background:var(--cpu)}
+.cs-tile.is-me .cs-b.me, .cs-tile.is-cpu .cs-b.cpu{display:block}
+.cs-tile[aria-disabled="true"]{opacity:.3; cursor:not-allowed; transform:none}
+.cs-go{justify-content:center; margin-top:20px}
+#setup .cs-go button.pri{text-align:center; padding:14px 44px; font-size:16px; letter-spacing:.12em; text-transform:uppercase; box-shadow:0 5px 0 rgba(0,0,0,.25)}
+@media (min-width:761px) and (max-height:860px){
+  #setup{margin-top:8px} .cs-head{margin-bottom:10px} .cs-title{font-size:clamp(40px,6vw,60px)} .cs-dc{margin-bottom:4px} .cs-by{margin-top:5px}
+  .cs-main{grid-template-columns:minmax(0,210px) minmax(0,1fr) minmax(0,210px); max-width:1000px; margin:0 auto} .cs-grid{max-width:460px; margin:0 auto; gap:10px} .cs-tile{width:calc((100% - 30px)/4)}
+  .cs-prompt{margin-bottom:10px; font-size:16px} .cs-center{padding:12px 14px 14px} .cs-go{margin-top:14px} #setup .cs-go button.pri{padding:12px 40px}
+}
+@media (min-width:761px) and (max-height:720px){ .cs-title{font-size:46px} .cs-main{grid-template-columns:minmax(0,180px) minmax(0,1fr) minmax(0,180px)} .cs-grid{max-width:400px} .cs-tn{font-size:11px; min-height:2em} }
+@media (max-width:760px){
+  #setup{margin:max(10px,env(safe-area-inset-top)) 10px 0; padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+  .cs-head{margin-bottom:8px} .cs-dc{font-size:10px; margin-bottom:3px; padding:1px 7px 1px 9px} .cs-title{font-size:clamp(30px,9.5vw,42px)} .cs-by{font-size:9.5px; margin-top:4px}
+  .cs-main{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); grid-template-areas:"me vs cpu" "center center center"; gap:10px 8px}
+  .cs-vs{display:grid}
+  .cs-slot{gap:6px} .cs-tag{font-size:10px; padding:3px 10px}
+  .cs-art{aspect-ratio:auto; height:clamp(96px,19vh,170px); border-width:3px; width:100%; box-shadow:0 0 0 2px #fff}
+  .cs-slot[aria-pressed="true"] .cs-art{box-shadow:0 0 0 3px #fff, 0 0 0 6px var(--you)}
+  .cs-slot.cpu[aria-pressed="true"] .cs-art{box-shadow:0 0 0 3px #fff, 0 0 0 6px var(--cpu)}
+  .cs-vs{font-size:20px}
+  .cs-name{font-size:15px} .cs-sub{font-size:10px; margin-top:1px}
+  .cs-center{padding:10px 8px 12px; border-radius:14px}
+  .cs-prompt{font-size:13px; margin-bottom:11px}
+  .cs-grid{gap:10px 8px} .cs-tile{width:calc((100% - 24px)/4); padding:3px 3px 4px; border-radius:10px} .cs-tile img,.cs-tile .cs-q{border-radius:7px; font-size:26px}
+  .cs-tn{font-size:9.5px; letter-spacing:0} .cs-b{font-size:9px; padding:1px 6px; top:-8px}
+  .cs-go{position:fixed; left:0; right:0; bottom:0; z-index:5; margin:0; padding:14px 16px max(12px,env(safe-area-inset-bottom)); background:linear-gradient(rgba(0,0,0,0),var(--bg,#f6f6f4) 40%)}
+  #setup .cs-go button.pri{width:100%; max-width:420px; padding:14px}
+}
+@media (prefers-reduced-motion:reduce){ .cs-art,.cs-tile{transition:none} .cs-tile:hover{transform:none} }
+
 
 /* ---------- narrower screens: stack ---------- */
 @media (max-width:1180px){
@@ -389,8 +443,6 @@ select{font:inherit; padding:4px 6px; border-radius:4px; border:1px solid var(--
 <style>
 /* ---------- Pocket: one phone-height table, bottom sheet for decisions ---------- */
 body{padding:0; font-size:15px; overscroll-behavior:none}
-#setup{margin:max(12px,env(safe-area-inset-top)) 12px 24px; grid-template-columns:26px minmax(0,1fr)}
-#setup h1{font-size:34px} .sbody{padding:18px 16px; gap:14px}
 .pk{--sh:52px; height:100dvh; display:grid; grid-template-rows:auto auto minmax(0,1fr); padding:max(8px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) calc(var(--sh) + env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left)); gap:8px}
 .pk-top{display:flex; align-items:center; gap:8px; min-width:0}
 .pk-top .hstat{flex:1; min-width:0; gap:6px; font-size:11px; letter-spacing:.06em}
@@ -518,21 +570,22 @@ body{padding:0; font-size:15px; overscroll-behavior:none}
 .pk .sh-pane{overscroll-behavior:contain; touch-action:pan-y}
 </style>
 <section id="setup">
-  <div class="vstrip" aria-hidden="true"><span>Playtest</span></div>
-  <div class="sbody">
-  <h1>Brave <i>&amp;</i> Bold<small>Playtest table</small></h1>
-  <p>Play a full 1v1 game against the computer with the 10 characters released by Resurrection Games. The rules and FAQ rulings are built in.</p>
-  <div class="pick">
-    <label for="me-sel">You play<select id="me-sel"></select><div id="me-info"></div></label>
-    <label for="cpu-sel">Computer plays<select id="cpu-sel"></select></label>
+  <header class="cs-head">
+    <div class="cs-dc">DC</div>
+    <h1 class="cs-title">Brave <i>&amp;</i> Bold</h1>
+    <div class="cs-by">by Resurrection Games</div>
+  </header>
+  <div class="cs-main">
+    <button type="button" class="cs-slot me" data-slot="me" aria-pressed="true"><span class="cs-tag">You</span><span class="cs-art" id="cs-me-art"></span><span><span class="cs-name" id="cs-me-name"></span><span class="cs-sub" id="cs-me-sub"></span></span></button>
+    <span class="cs-vs" aria-hidden="true">VS</span>
+    <div class="cs-center">
+      <h2 class="cs-prompt" id="cs-prompt" aria-live="polite"></h2>
+      <div class="cs-grid" id="cs-grid" role="group" aria-label="Characters"></div>
+    </div>
+    <button type="button" class="cs-slot cpu" data-slot="cpu" aria-pressed="false"><span class="cs-tag">Computer</span><span class="cs-art" id="cs-cpu-art"></span><span><span class="cs-name" id="cs-cpu-name"></span><span class="cs-sub" id="cs-cpu-sub"></span></span></button>
   </div>
-  <ul class="rules">
-    <li>Each turn: Watchtower (recovery), Preparation (draw from your bag until you stop or hit 3 crisis tokens), Combat (activate abilities), Power-Up (buy, rebalance).</li>
-    <li>In Combat you tick the abilities to activate. Tokens are allocated for you, and unused Combat tokens add 1 damage each.</li>
-    <li>The game ends on a knockout, or after the 10th challenge card, when higher health wins.</li>
-  </ul>
-  <div class="btns"><button class="pri" id="start">Start game</button></div>
-  </div>
+  <div class="btns cs-go"><button class="pri" id="start">Start game</button></div>
+  <div hidden><select id="me-sel" aria-label="You play"></select><select id="cpu-sel" aria-label="Computer plays"></select></div>
 </section>
 <div id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="mbox"><div class="mhead"><h3 id="modal-title"></h3><button id="modal-close" aria-label="Close">×</button></div><div id="modal-body"></div></div></div>
 <section id="table" class="pk" hidden>
@@ -3235,13 +3288,32 @@ function onAct(g,a,v,el){
 
 function setupScreen(){
   const opts=CHARS.map(c=>`<option value="${c.key}">${esc(c.name)}</option>`).join('');
-  $('#me-sel').innerHTML=opts; $('#cpu-sel').innerHTML='<option value="random">Random</option>'+opts;
+  const meSel=$('#me-sel'), cpuSel=$('#cpu-sel'), grid=$('#cs-grid');
+  meSel.innerHTML=opts; cpuSel.innerHTML='<option value="random">Random</option>'+opts;
   let pref=null; try{ pref=JSON.parse(localStorage.getItem('bb-pick')||'null'); }catch(e){}
   const okKey=k=>CHARS.some(c=>c.key===k); const dflt=CHARS[0].key;
-  $('#me-sel').value=(pref&&okKey(pref.me))?pref.me:dflt; $('#cpu-sel').value=(pref&&(pref.cpu==='random'||okKey(pref.cpu)))?pref.cpu:'random';
-  const card=()=>{ const c=CHARS.find(x=>x.key===$('#me-sel').value); $('#me-info').innerHTML=`<div class="pn" style="color:${c.color}">${esc(c.name)}</div><div class="pt">${esc(c.title)} · ${c.hp} health</div><div class="startbag">${Object.entries(c.start).map(([t,n])=>`${n}× ${chip({t,k:BASIC.includes(t)?'x1':''},{owner:c.key})}`).join(' ')}</div>`; };
-  $('#me-sel').addEventListener('change',()=>{ card(); applyTheme($('#me-sel').value); }); card(); applyTheme($('#me-sel').value);
-  $('#start').addEventListener('click',()=>{ const me=$('#me-sel').value; let cpu=$('#cpu-sel').value; try{ localStorage.setItem('bb-pick',JSON.stringify({me,cpu})); }catch(e){} if (cpu==='random'){ const pool=CHARS.filter(c=>c.key!==me); cpu=pool[Math.floor(Math.random()*pool.length)].key; } startGame(me,cpu); });
+  meSel.value=(pref&&okKey(pref.me))?pref.me:dflt; cpuSel.value=(pref&&(pref.cpu==='random'||okKey(pref.cpu)))?pref.cpu:'random';
+  /* character select: the dropdowns stay (hidden) as the record of both picks */
+  let mode='me'; const byKey=k=>CHARS.find(c=>c.key===k);
+  const face=c=>{ const P=(typeof PORTRAITS!=='undefined')&&PORTRAITS[c.key]; return P?`<img src="${P.face}" alt="" draggable="false">`:`<span class="cs-q">${initials(c.name)}</span>`; };
+  grid.innerHTML=CHARS.map(c=>`<button type="button" class="cs-tile" data-k="${c.key}">${face(c)}<span class="cs-tn">${esc(c.name)}</span><span class="cs-b me" aria-hidden="true">You</span><span class="cs-b cpu" aria-hidden="true">CPU</span></button>`).join('')
+    +`<button type="button" class="cs-tile rnd" data-k="random"><span class="cs-q">?</span><span class="cs-tn">Random</span><span class="cs-b cpu" aria-hidden="true">CPU</span></button>`;
+  const slot=(w,c)=>{ const P=c&&(typeof PORTRAITS!=='undefined')&&PORTRAITS[c.key];
+    $(`#cs-${w}-art`).innerHTML=c?(P?`<img src="${P.tall}" alt="" draggable="false">`:`<span class="cs-q">${initials(c.name)}</span>`):'<span class="cs-q">?</span>';
+    $(`#cs-${w}-name`).textContent=c?c.name:'Random'; $(`#cs-${w}-sub`).textContent=c?`${c.title} · ${c.hp} health`:'Picked when the game starts'; };
+  const paint=()=>{ const me=meSel.value, cpu=cpuSel.value; grid.dataset.mode=mode;
+    grid.querySelectorAll('.cs-tile').forEach(t=>{ const k=t.dataset.k, isMe=k===me, isCpu=k===cpu, dis=mode==='me'&&k==='random';
+      t.classList.toggle('is-me',isMe); t.classList.toggle('is-cpu',isCpu); t.setAttribute('aria-disabled',String(dis)); t.setAttribute('aria-pressed',String(mode==='me'?isMe:isCpu));
+      t.setAttribute('aria-label',(k==='random'?'Random':byKey(k).name)+(isMe?', your character':'')+(isCpu?", computer's character":'')+(dis?', computer only':'')); });
+    slot('me',byKey(me)); slot('cpu',cpu==='random'?null:byKey(cpu));
+    document.querySelectorAll('#setup .cs-slot').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.slot===mode)));
+    $('#cs-prompt').innerHTML=mode==='me'?'Choose <span class="cs-cy">your</span> character':"Choose the <span class=\"cs-cc\">computer's</span> character"; };
+  grid.addEventListener('click',e=>{ const t=e.target.closest('.cs-tile'); if (!t || t.getAttribute('aria-disabled')==='true') return; const k=t.dataset.k;
+    if (mode==='me'){ meSel.value=k; meSel.dispatchEvent(new Event('change')); mode='cpu'; paint(); }
+    else { cpuSel.value=k; paint(); const s=$('#start'); if (s) s.focus({preventScroll:true}); } });
+  document.querySelectorAll('#setup .cs-slot').forEach(b=>b.addEventListener('click',()=>{ mode=b.dataset.slot; paint(); }));
+  meSel.addEventListener('change',()=>applyTheme(meSel.value)); applyTheme(meSel.value); paint();
+  $('#start').addEventListener('click',()=>{ const me=meSel.value; let cpu=cpuSel.value; try{ localStorage.setItem('bb-pick',JSON.stringify({me,cpu})); }catch(e){} if (cpu==='random'){ const pool=CHARS.filter(c=>c.key!==me); cpu=pool[Math.floor(Math.random()*pool.length)].key; } startGame(me,cpu); });
 }
 document.addEventListener('keydown', e=>{ if (e.key==='Escape' && UI.modal) { closeModal(); return; }
   if (UI.modal || e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.target||{}).tagName||'')) return;
