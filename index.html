@@ -1256,7 +1256,7 @@ class Game {
     // final stage: separate specials, finishers, unused Combat
     this.log('All attacks and responses are resolved. Finishing moves.','info');
     for (const p of ord) if (!p.defeated && !p.st.crisis) await this.genericCombatOptions(p);
-    for (const p of ord){ if (p.defeated || (p.st.crisis && !p.st.limitOne)) continue; if (p.st.limitOne && (p.st.exUsed||0)>=1) continue;
+    for (const p of ord){ if (p.defeated || (p.st.crisis && !p.st.limitOne)) continue; if (p.st.limitOne) continue; /* one-ability crisis turn: no finishing move */
       const fin=p.def.finisherFor(this,p); if (!fin) continue; const fs={abil:fin,params:{},isFin:true};
       const sol=this.solve(p,[fs]); if (!sol) continue;
       const res=await this.ask(p,'combat',{abilities:[], finisher:fin, exchange:{role:'finisher', n:T.exN, opp:this.opp(p).name}});
@@ -1287,7 +1287,7 @@ class Game {
   }
   async chooseAbilities(p){
     const abil = p.def.abilitiesFor(this,p);
-    const fin = p.def.finisherFor(this,p);
+    const fin = p.st.limitOne ? null : p.def.finisherFor(this,p); /* Loyal Companion / Lois allow one ability, and a finishing move is not an ability (rulebook p.11) */
     const res = await this.ask(p,'combat',{abilities:abil, finisher:fin});
     // res: {sel:[{id,params}], fin:bool}
     let sel=(res&&res.sel||[]).map(s=>({abil:abil.find(a=>a.id===s.id), params:s.params||{}})).filter(s=>s.abil);
@@ -3025,7 +3025,7 @@ function actionHtml(g){
 function combatRows(g,p,d,sel){
   const rows=[...d.abilities.map(a=>({a,fin:false})), ...(d.finisher?[{a:d.finisher,fin:true}]:[])];
   const isOn=r=>r.fin?UI.cs.fin:!!UI.cs.sel[r.a.id];
-  const canAdd=r=>{ if (isOn(r)) return true; if (d.exchange && p.st.lassoed && !r.fin && r.a.id!==p.st.lassoed && (r.a.plusOf||r.a.id)!==p.st.lassoed) return false; const s=sel.slice(); if (r.a.grp && sel.some(x=>x.abil.grp===r.a.grp)) return false; s.push({abil:r.a,params:r.a.param?{x:r.a.param.min}:{},isFin:r.fin}); return !!g.solve(p,s); };
+  const canAdd=r=>{ if (isOn(r)) return true; if (d.exchange && p.st.lassoed && !r.fin && r.a.id!==p.st.lassoed && (r.a.plusOf||r.a.id)!==p.st.lassoed) return false; const s=(p.st.limitOne && !d.exchange)?[]:sel.slice(); /* one-ability turns: each option is judged on its own, since picking it replaces the other */ if (r.a.grp && sel.some(x=>x.abil.grp===r.a.grp)) return false; s.push({abil:r.a,params:r.a.param?{x:r.a.param.min}:{},isFin:r.fin}); return !!g.solve(p,s); };
   return {rows,isOn,canAdd};
 }
 function clayFinLater(g,p,d){ /* Clayface Combat: the finishing move comes after the exchange; show it greyed so players know where it is */
@@ -3055,7 +3055,7 @@ function combatHtml(g,p,d){
   const est=sel.reduce((s,x,ai)=>{ const v=x.abil.id==='bm_tp'?tpX():x.abil.dmgv; const rb=(sol && p.def.key==='lex' && typeof v==='number' && v>0)? 2*sol.assign[ai].filter(i=>sol.items[i].c==='RL').length : 0; return s+rb+(typeof v==='number'?v:(x.abil.id==='cf_cl'?(x.params.x||1):0)); },0);
   info = (UI.cs.note?`<span class="bad">${UI.cs.note}</span> `:'') + (ok? `Unused Combat: <b>${uc}</b> · listed damage <b>${est}</b>` : `<span class="bad">You can't pay for this combination with your current draw.</span>`);
   const lasso = p.st.lassoed? `<p class="warn">Lasso of Truth: only ${esc((d.abilities.find(a=>a.id===p.st.lassoed)||{}).name||'')} may deal damage this turn.</p>`:'';
-  const limit = (p.st.limitOne? `<p class="warn">Crisis turn: you may activate one ability.</p>`:'') + relicHint(g,p);
+  const limit = (p.st.limitOne? `<p class="warn">Crisis turn: you may activate one ability. Picking another replaces it.</p>`:'') + relicHint(g,p);
   if ($('#playarea')){ const picked=rows.filter(isOn); return `<h3>Combat</h3><p class="muted">Tick the abilities to activate on your board, on the left. Tokens are allocated for you, and the ones used dim on the table.</p>${lasso}${limit}
   ${picked.length?`<div class="chips">${picked.map(r=>`<span class="bd first">${esc(r.a.name)}</span>`).join('')}</div>`:''}<p class="info">${info}</p>${relicUnusedLine(g,p,sel)}<div class="btns"><button class="pri" data-a="cok" ${ok?'':'disabled'}>${sel.length?'Activate':'Activate nothing'}</button></div>`; }
   return `<h3>Combat — activate abilities</h3><p class="muted">Tick abilities to activate. Tokens are allocated automatically; used tokens dim in your draw.</p>${lasso}${limit}
@@ -3157,8 +3157,8 @@ function onAct(g,a,v,el){
     case 'numok': { const n=UI.num??d.min; UI.num=null; UI.resolve(n); return; }
     case 'up': { const i=UI.up.indexOf(v); if (i>=0) UI.up.splice(i,1); else if (UI.up.length<2) UI.up.push(v); render(); return; }
     case 'upok': UI.resolve(UI.up.slice()); return;
-    case 'tab': { const ab=d.abilities.find(x=>x.id===v); if (UI.cs.sel[v]) delete UI.cs.sel[v]; else { if (d.exchange) UI.cs.sel={}; if (ab.grp) for (const k of Object.keys(UI.cs.sel)){ const o=d.abilities.find(x=>x.id===k); if (o&&o.grp===ab.grp) delete UI.cs.sel[k]; } UI.cs.sel[v]= ab.param?{x:ab.param.min}:{}; } render(); return; }
-    case 'tfin': UI.cs.fin=!UI.cs.fin; if (!UI.cs.fin) UI.cs.finParams={}; render(); return;
+    case 'tab': { const ab=d.abilities.find(x=>x.id===v); if (UI.cs.sel[v]) delete UI.cs.sel[v]; else { if (d.exchange) UI.cs.sel={}; if (pd.p.st.limitOne && !d.exchange){ UI.cs.sel={}; UI.cs.fin=false; UI.cs.finParams={}; } /* Loyal Companion / Lois: one ability, so a new pick replaces the old */ if (ab.grp) for (const k of Object.keys(UI.cs.sel)){ const o=d.abilities.find(x=>x.id===k); if (o&&o.grp===ab.grp) delete UI.cs.sel[k]; } UI.cs.sel[v]= ab.param?{x:ab.param.min}:{}; } render(); return; }
+    case 'tfin': UI.cs.fin=!UI.cs.fin; if (!UI.cs.fin) UI.cs.finParams={}; else if (pd.p.st.limitOne && !d.exchange) UI.cs.sel={}; render(); return;
     case 'rla': { const [id,j,mx]=String(v).split('|'); const prm=csPrm(id); if (!prm) return; const was=prm.rlAlt; const ra=Object.assign({},was||{}); const nx=((ra[j]||0)+1)%(+mx+1); if (nx) ra[j]=nx; else delete ra[j]; if (Object.keys(ra).length) prm.rlAlt=ra; else delete prm.rlAlt;
       if (nx && !g.solve(pd.p,csSel(g,pd.p))){ delete ra[j]; if (Object.keys(ra).length) prm.rlAlt=ra; else delete prm.rlAlt; UI.cs.note='No Relic is free for that slot.'; render(); return; } UI.cs.note=''; render(); return; }
     case 'rlt': { const [id,j]=String(v).split('|'); const k=+j; const prm=csPrm(id); if (!prm) return; const was=prm.rl; const rl=(was||[]).slice(); const i=rl.indexOf(k); if (i>=0) rl.splice(i,1); else rl.push(k); if (rl.length) prm.rl=rl; else delete prm.rl; if (i<0 && !g.solve(pd.p,csSel(g,pd.p))){ if (was) prm.rl=was; else delete prm.rl; UI.cs.note='No Relic is free for that slot.'; render(); return; } UI.cs.note=''; render(); return; }
