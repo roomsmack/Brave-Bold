@@ -116,6 +116,7 @@ button:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus
 .rec{display:flex; flex-wrap:wrap; gap:3px; align-items:center}
 .rlslot{border:1.5px dashed var(--ink); min-width:30px; min-height:30px; justify-content:center}
 .rlslot.on{border-style:solid; border-color:#5b3c88; background:#e6dcf2}
+.ystag{flex-basis:100%; display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; font-size:12px; font-weight:700; color:#8a5a00} .ystag .ysw{display:inline-flex; align-items:center; gap:2px; padding:2px 6px 2px 3px; border-radius:999px; background:#fff3c4; border:1.5px solid #e0a800} .ystag .ysw .tk{width:18px; height:18px} .ystag em{font-style:normal}
 .rltag{flex-basis:100%; font-size:12px; font-weight:700; color:#5b3c88}
 .rlwarn{margin:6px 0; padding:6px 10px; border-left:3px solid #5b3c88; background:#efe8f7; color:#3d2860; font-weight:600}
 .slot{display:inline-flex; align-items:center; gap:1px; padding:1px; border-radius:12px; background:var(--grey)}
@@ -1150,7 +1151,7 @@ class Game {
     // crest limit (Lobo card)
     const crestLimit = (this.card&&this.card.key==='lo_4')?3:99;
     reqs.sort((a,b)=>((b.rl?1:0)-(a.rl?1:0)) || (a.alts.length-b.alts.length)); /* chosen Relic slots first, so no other slot takes that Relic */
-    const assign = sel.map(()=>[]);
+    const assign = sel.map(()=>[]); const subs = sel.map(()=>[]); /* subs[ai]: stand-ins used, e.g. {c:'YS',n:2,for:'C'} */
     let crestTokUsed=0;
     let neUsed=0; const neMax = (ch==='cheetah' && !noSub && this.canUse(p,'NoEscape')) ? (p.mk.NoEscape||0) : 0; // No Escape: 2 Hunt for any basic, one exchange per marker
     const exUse={}; const takeEx=(it)=>{ const u=exUse[it.ex]; if (u && u.mode!==it.mode) return false; if (!u) exUse[it.ex]={mode:it.mode,n:1}; else u.n++; return true; }; const dropEx=(it)=>{ const u=exUse[it.ex]; if (--u.n===0) delete exUse[it.ex]; };
@@ -1194,9 +1195,9 @@ class Game {
       for (const grp of subGroups(cls,ai)){
         const picks=tryGroup(grp); if (!picks) continue;
         if (grp.ne) neUsed++;
-        picks.forEach(i=>{used[i]=true; assign[ai].push(i);});
+        picks.forEach(i=>{used[i]=true; assign[ai].push(i);}); subs[ai].push({c:grp.map(x=>x.c).join('+'),n:grp.reduce((t,x)=>t+x.n,0),for:cls});
         if (dfsUnits(ai,units,k+1,cb)) return true;
-        picks.forEach(i=>{used[i]=false; assign[ai].pop();}); if (grp.ne) neUsed--;
+        picks.forEach(i=>{used[i]=false; assign[ai].pop();}); subs[ai].pop(); if (grp.ne) neUsed--;
       }
       // Coluan Precision: a Focus in place of any one token
       return false;
@@ -1214,7 +1215,7 @@ class Game {
     if (!ok) return null;
     if (this.card && this.card.key==='ww_1'){
       const withC = new Set(); assign.forEach((a,ai)=>a.forEach(i=>{ if (items[i].c==='C' && items[i].tok) withC.add(ai); })); if (withC.size>1) return null; }
-    return {items, used, assign, noEscape:neUsed};
+    return {items, used, assign, subs, noEscape:neUsed};
   }
   // Apply a chosen allocation: marks tokens allocated
   async payNoEscape(p,sol){ for (let i=0;i<((sol&&sol.noEscape)||0);i++){ await this.useMk(p,'NoEscape'); this.log(`${p.name} uses No Escape (2 Hunt in place of a basic token)`,'use'); } }
@@ -1441,7 +1442,7 @@ class Game {
     this.commitAlloc(p, sol); await this.payNoEscape(p,sol);
     p.st.chosen=sel; p.st.sol=sol;
     if (p.def.afterCommit) await p.def.afterCommit(this,p,sol);
-    if (sel.length) this.log(`${p.name} activates: ${sel.map(s=>s.abil.name+(s.params&&s.params.x?` (${s.params.x})`:'')).join(', ')}`,'act');
+    if (sel.length) this.log(`${p.name} activates: ${sel.map((s,ai)=>s.abil.name+(s.params&&s.params.x?` (${s.params.x})`:'')+ysNote(sol,ai)).join(', ')}`,'act');
     else this.log(`${p.name} activates no abilities`,'act');
     this.upd();
   }
@@ -1789,6 +1790,9 @@ function dmg(g,p,s,amt,o){
 }
 function res(g,p,n,src){ p.st.resAbil=(p.st.resAbil||0)+n; g.log(`${p.name} gains +${n} resources (${src})`,'gain'); }
 function selfDamage(g,p,n,label){ g.applyHp(null,p,n,{label}); }
+function ysSubs(sol,ai){ return (sol && sol.subs && sol.subs[ai]||[]).filter(x=>x.c==='YS'); } /* Superman: 2 Yellow Suns standing in for 1 token */
+function ysNote(sol,ai){ const y=ysSubs(sol,ai); return y.length?` (${y.map(x=>`2 Yellow Suns for 1 ${TNAME[x.for]||x.for}`).join(', ')})`:''; }
+function ysTag(sol,ai){ const y=ysSubs(sol,ai); if (!y.length) return ''; return `<span class="ystag">${y.map(x=>`<span class="ysw">${unitChip('YS')}${unitChip('YS')}<em>for</em>${unitChip(x.for)}</span>`).join('')}<em>Yellow Suns stand in</em></span>`; }
 function itemsOfAbility(g,p,s){ const sol=p.st.sol; return sol? sol.assign[s.ai].map(i=>sol.items[i]):[]; }
 function countUsed(g,p,s,cls){ return itemsOfAbility(g,p,s).filter(it=>it.c===cls).length; }
 async function recoveryDraw(g,p,n){ const out=[]; for (let i=0;i<n;i++){ const t=g.rawDraw(p); if(!t) break; out.push(t);} g.log(`${p.name}'s recovery draw: ${out.map(tokName).join(', ')||'nothing'}`,'info');
@@ -3180,10 +3184,10 @@ function clayFinLater(g,p,d){ /* Clayface Combat: the finishing move comes after
 function myAbilities(g,p){
   const pd=UI.pending;
   if (pd && pd.type==='combat' && pd.p===p && UI.cs){
-    const d=pd.data, sel=csSel(g,p); const {rows,isOn,canAdd}=combatRows(g,p,d,sel);
+    const d=pd.data, sel=csSel(g,p); const {rows,isOn,canAdd}=combatRows(g,p,d,sel); const psol=p.def.key==='superman'?g.solve(p,sel):null;
     return rows.map(r=>{ const on=isOn(r), can=canAdd(r);
       const pr=r.a.param&&on?`<span class="stepper sm"><button data-a="pm" data-v="${r.a.id}">−</button><b>${UI.cs.sel[r.a.id].x}</b><button data-a="pp" data-v="${r.a.id}">+</button><em>${esc(r.a.param.label)}</em></span>`:'';
-      return `${r.fin?'<div class="finlab">Finishing move</div>':''}<div class="br ${on?'on ready':can?'ready':'no'}" data-rk="${esc(r.a.id)}"><button class="abb" data-a="${r.fin?'tfin':'tab'}" data-v="${r.a.id}" ${(!can&&!on)?'disabled':''} aria-pressed="${on}"><span class="ck">${on?'✓':''}</span><span class="brn">${esc(r.a.name)}</span></button><div class="rec">${recipeCombat(g,p,r,on)}</div><div class="brd">${dmgLabel(p,r.a)}</div>${r.a.text?`<div class="brt">${esc(r.a.text)}</div>`:''}${pr}</div>`; }).join('')+clayFinLater(g,p,d);
+      return `${r.fin?'<div class="finlab">Finishing move</div>':''}<div class="br ${on?'on ready':can?'ready':'no'}" data-rk="${esc(r.a.id)}"><button class="abb" data-a="${r.fin?'tfin':'tab'}" data-v="${r.a.id}" ${(!can&&!on)?'disabled':''} aria-pressed="${on}"><span class="ck">${on?'✓':''}</span><span class="brn">${esc(r.a.name)}</span></button><div class="rec">${recipeCombat(g,p,r,on)}${on&&psol?ysTag(psol,sel.findIndex(x=>x.abil.id===r.a.id && !!x.isFin===r.fin)):''}</div><div class="brd">${dmgLabel(p,r.a)}</div>${r.a.text?`<div class="brt">${esc(r.a.text)}</div>`:''}${pr}</div>`; }).join('')+clayFinLater(g,p,d);
   }
   return boardRef(g,p,!p.st.crisis);
 }
