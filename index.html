@@ -672,7 +672,7 @@ class Game {
     for (const p of this.players){ p.st.crisis=false; p.st.stopped=false; p.st.shakenHit=false; p.st.ncDrawn=0; p.st.drawnCount=0; p.st.crisisDrawn=0; p.st.bonusReached=[];
       p.st.resPool=0; p.st.resAdj=0; p.st.chosen=[]; p.st.gadgetsPlayed=0; p.st.damagedBy=[]; p.st.unusedCount=0; p.st.usedAll=false; p.st.peeked=false;
       p.st.extraBuys=0; p.st.buyLimit=3; p.st.lassoed=null; p.st.lassoSpent=false; p.st.bracelets=false; p.st.manip=false; p.st.bonusUnits=[]; p.st.healBonus=0; p.st.dmgBonus=0;
-      p.st.tempInjured=false; p.st.removedThisTurn=[]; p.st.copies=false; p.st.sfSpent=0; p.st.allocMap=null; p.st.pool=null; p.st.sepAttacks=[]; p.st.finisher=null; p.st.relentless=false;
+      p.st.tempInjured=false; p.st.removedThisTurn=[]; p.st.copies=false; p.st.sfSpent=0; p.st.lastDrawn=null; p.st.allocMap=null; p.st.pool=null; p.st.sepAttacks=[]; p.st.finisher=null; p.st.relentless=false;
       p.st.hitFirst=null; p.st.lastDaughter=null; p.st.comps=[]; p.st.resAbil=0; p.st.allIndefSelf=false; p.st.extraCrisisRebal=0; p.st.discountOne=0; p.st.crisisRedrawUsed=false; }
   }
 
@@ -879,6 +879,7 @@ class Game {
     else if (this.canUse(p,'Manipulation')){ const u=await this.ask(p,'react',{title:'Activate Manipulation (draw 2 select 1 each draw this turn)?',kind:'manip'}); if (u){ await this.useMk(p,'Manipulation'); p.st.manip=true; } }
     // contingency stored tokens
     if (p.st.contingency && p.st.contingency.length){ for (const t of p.st.contingency){ t.noBonus=true; p.draw.push(t); } this.log(`Contingency: ${p.st.contingency.map(tokName).join(', ')} added to ${p.name}'s current draw`,'gain'); p.st.contingency=[]; }
+    if (p.st.contCards && p.st.contCards.length){ p.st.gdeck.push(...p.st.contCards); p.st.contCards=[]; } /* card: then place it on the bottom of the gadget deck */
   }
   crisisCount(p){ let c=p.meter.reduce((s,t)=>s+crisisVal(t),0); if (this.card&&this.card.key==='ww_5') c+= this.opp(p).meter.reduce((s,t)=>s+crisisVal(t),0); return c; }
   async drawOne(p, opts){
@@ -914,6 +915,7 @@ class Game {
         if (u && await this.targetedSpecial(o,p,'Strategist',`${p.name} returns ${tokName(tok)}`)){ p.bag.push(tok); p.st.drawnCount--; return await this.drawOne(p,{noStrat:false}); }
       }
     }
+    p.st.lastDrawn=tok; /* Electro-pulse: the last token drawn this turn, crisis tokens included */
     if (isCrisisTok(tok)){
       p.meter.push(tok); p.st.crisisDrawn+=crisisVal(tok);
       if (this.card && this.card.key==='ww_5') this.log(`(All crisis tokens drawn count for every player this turn)`,'info');
@@ -1097,9 +1099,10 @@ class Game {
         if (u && await this.targetedSpecial(p,o,'Bracelets')){ if (u==='buy'){ o.st.buyLimit--; this.log(`${o.name} may buy one fewer token this turn`,'info'); } else { o.st.bracelets=true; this.log(`${o.name}'s unused Combat tokens won't add damage`,'info'); } } }
       // Electro-pulse
       const boom=this.card&&this.card.key==='ds_1'; /* Boom Tube: drawn tokens can't be reversed, removed, replaced or selected from */
-      if (!boom && p.def.key==='batman' && p.cards.some(c=>c.id==='electro') && p.st.gadgetsPlayed<3 && !o.st.crisis && o.draw.length && !this.T.noSpecials){
-        const u=await this.ask(p,'react',{title:`Play Electro-pulse? ${o.name} must return their last drawn token (${tokName(o.draw[o.draw.length-1])}) to their bag.`,kind:'electro'});
-        if (u){ this.playGadget(p,p.cards.findIndex(c=>c.id==='electro')); const t=o.draw.pop(); o.bag.push(t); this.log(`${o.name} returns ${tokName(t)} to their bag`,'info'); }
+      const ept=electroTarget(o); /* card: if they didn't trigger a crisis, discard the last token they drew this turn (it may be a crisis token on their meter) */
+      if (!boom && p.def.key==='batman' && p.cards.some(c=>c.id==='electro') && p.st.gadgetsPlayed<3 && !o.st.crisis && ept && !this.T.noSpecials){
+        const u=await this.ask(p,'react',{title:`Play Electro-pulse? ${o.name} must discard the last token they drew this turn: ${tokName(ept.t)}${ept.z==='meter'?', from their crisis meter':''}.`,kind:'electro'});
+        if (u){ this.playGadget(p,p.cards.findIndex(c=>c.id==='electro')); o[ept.z].splice(o[ept.z].indexOf(ept.t),1); o.discard.push(ept.t); this.log(`${o.name} discards ${tokName(ept.t)}${ept.z==='meter'?' from their crisis meter':''} (Electro-pulse)`,'info'); }
       }
       if (!boom && this.canUse(p,'Subversion')){ const cand=o.draw.filter(t=>!this.isAllocated(o,t)); const own=p.human?p.draw.filter(t=>!this.isAllocated(p,t)):[];
         if (cand.length||own.length){ const opts=[...new Set(cand.map(tokKey))].map(k=>({id:k,label:`Remove ${o.name}'s ${tokName(cand.find(t=>tokKey(t)===k))}`})).concat([...new Set(own.map(tokKey))].map(k=>({id:'self:'+k,label:`Remove your own ${tokName(own.find(t=>tokKey(t)===k))}`}))); /* any player's draw, your own included (FAQ) */
@@ -1157,10 +1160,14 @@ class Game {
     for (const p of this.order()) if (!p.defeated && p.def.combatEnd) await p.def.combatEnd(this,p);
     // contingency
     for (const p of this.order()) if (!p.defeated && !p.st.crisis && p.def.key==='batman' && !this.T.noSpecials){ p.st.contingency=p.st.contingency||[];
-      while (p.cards.some(c=>c.id==='contingency') && p.st.gadgetsPlayed<3){ /* one token per Contingency card; more cards store more (FAQ) */
-      const un=p.draw.filter(t=>!this.isAllocated(p,t)&&!isCrisisTok(t)); if (!un.length) break;
-      const opts=un.map(t=>({id:t.id,label:tokName(t)})); const pick=await this.choose(p,`Contingency: store an unused token for next turn?${p.st.contingency.length?` (already stored: ${p.st.contingency.map(tokName).join(', ')})`:''}`,opts,{optional:true}); if (!pick) break;
-        this.playGadget(p,p.cards.findIndex(c=>c.id==='contingency')); const t=un.find(x=>x.id===pick); p.draw.splice(p.draw.indexOf(t),1); p.st.contingency.push(t); this.log(`${p.name} stores ${tokName(t)} on Contingency`,'info'); } }
+      while (p.cards.some(c=>c.id==='contingency') && p.st.gadgetsPlayed<3){ /* card: store up to 2 unused tokens per Contingency; more cards store more (FAQ) */
+        const unused=()=>p.draw.filter(t=>!this.isAllocated(p,t)&&!isCrisisTok(t)); const opts=l=>l.map(t=>({id:t.id,label:tokName(t)}));
+        let un=unused(); if (!un.length) break; const had=p.st.contingency.length?` (already stored: ${p.st.contingency.map(tokName).join(', ')})`:'';
+        const pick=await this.choose(p,`Contingency: store up to 2 unused tokens for next turn. First token?${had}`,opts(un),{optional:true}); if (!pick) break;
+        const cc=this.playGadget(p,p.cards.findIndex(c=>c.id==='contingency')); p.st.gdeck.splice(p.st.gdeck.lastIndexOf(cc),1); (p.st.contCards=p.st.contCards||[]).push(cc); /* the card waits with its tokens until next Preparation */ const store=t=>{ p.draw.splice(p.draw.indexOf(t),1); p.st.contingency.push(t); };
+        const t1=un.find(x=>x.id===pick); store(t1); const got=[t1];
+        un=unused(); if (un.length){ const pick2=await this.choose(p,`Contingency: store a second token on this card? (storing ${tokName(t1)})`,opts(un),{optional:true}); if (pick2){ const t2=un.find(x=>x.id===pick2); store(t2); got.push(t2); } }
+        this.log(`${p.name} stores ${got.map(tokName).join(' and ')} on Contingency`,'info'); } }
     this.upd();
   }
   // ---------- Clayface's modified Combat Phase (FAQ v1.0) ----------
@@ -1669,6 +1676,7 @@ function sfDefLine(g,p,d){ /* The Flash, defend screen */
 function ysSubs(sol,ai){ return (sol && sol.subs && sol.subs[ai]||[]).filter(x=>x.c==='YS'||x.c==='SF'); } /* Superman: 2 Yellow Suns for any 1 token; The Flash: 2 Speedforce for 1 Agility */
 function ysNote(sol,ai){ const y=ysSubs(sol,ai); return y.length?` (${y.map(x=>`2 ${x.c==='SF'?'Speedforce':'Yellow Suns'} for 1 ${TNAME[x.for]||x.for}`).join(', ')})`:''; }
 function ysTag(sol,ai){ const y=ysSubs(sol,ai); if (!y.length) return ''; const sf=y.some(x=>x.c==='SF'); return `<span class="ystag${sf?' sf':''}">${y.map(x=>`<span class="ysw">${unitChip(x.c)}${unitChip(x.c)}<em>for</em>${unitChip(x.for)}</span>`).join('')}<em>${sf?'Speedforce stands in':'Yellow Suns stand in'}</em></span>`; }
+function electroTarget(o){ const t=o.st.lastDrawn; if (!t) return null; for (const z of ['draw','meter']) if (o[z].includes(t)) return {t,z}; return null; } /* null if that token has already left (e.g. Destiny Shift returned it) */
 function itemsOfAbility(g,p,s){ const sol=p.st.sol; return sol? sol.assign[s.ai].map(i=>sol.items[i]):[]; }
 function countUsed(g,p,s,cls){ return itemsOfAbility(g,p,s).filter(it=>it.c===cls).length; }
 async function recoveryDraw(g,p,n){ const out=[]; for (let i=0;i<n;i++){ const t=g.rawDraw(p); if(!t) break; out.push(t);} g.log(`${p.name}'s recovery draw: ${out.map(tokName).join(', ')||'nothing'}`,'info');
@@ -2161,7 +2169,7 @@ const AI = {
       case 'aegis': return !!d.isPool || d.amt>=6 || p.hp<=d.amt+3; /* save it for the damage pool unless the hit is big */
       case 'lasso': if (typeof WW_NOLASSO!=='undefined') return false; if (GUIDED() && AI.oppFinisherLikely(g,o)) return false; return true;
       case 'bracelets': { if (typeof WW_NOBRAC!=='undefined') return false; const nc=o.draw.filter(t=>t.t==='C').length; if (!GUIDED()) return nc>=2?'combat':'buy'; if (nc>=4) return 'combat'; if (g.turn<=4) return 'buy'; return nc>=2?'combat':'buy'; }
-      case 'electro': { const t=o.draw[o.draw.length-1]; return t && (t.t==='Cr'||['x2','pu','cm'].includes(t.k)); }
+      case 'electro': { const e=electroTarget(o); const t=e&&e.z==='draw'&&e.t; return !!t && (t.t==='Cr'||['x2','pu','cm'].includes(t.k)); } /* never on a crisis token: discarding it would help them */
       case 'subversion': { const opts=d.options||[]; const pref=['Cr','C:x2','R:x2','A:x2','SH','C:x1']; for (const k of pref){ const x=opts.find(o=>o.id===k); if (x) return x.id; } return opts.length?opts[0].id:null; }
       case 'hs_dmg': if (GUIDED() && typeof HS_OLD==='undefined') return o.hp<=4; return (p.mk.HeightenedSenses||0)>=2;
       case 'toofast': return (d.amt||0)>=7;
@@ -2532,7 +2540,7 @@ const INFO_MK={DarkKnight:'Use to prevent an opponent from using their recovery 
  UpperHand:'Look at the top 2 challenge cards. You may replace the current challenge card with one of them and discard the other, then reshuffle the discard pile into the deck.',MechanoMen:'Use at any time to defend against 2 damage, OR to take any Power-Up token from the Armoury for free (this marker is then removed from the game).',Totality:'At the start of the Watchtower phase, add up to 3 Relic tokens to your arsenal. Used Relics return to the supply at rebalancing; unused Relics stay in your bag.',
  LivingClay:'Absorb all damage from an attack. During rebalancing, add one extra crisis token for each Living Clay used.',PredatoryForm:'During Preparation, discard 2 Mass of Clay or Structural Integrity tokens from your current draw to return a crisis token from a player’s board to their bag.',Uncanny:'Imitate one of your opponent’s abilities by paying its cost with your own tokens.',
  MainMan:'At the start of the Power-Up phase, remove any non-crisis token from your arsenal, current draw or discard and return it to the supply.',NoLooseEnds:'Use at the start of Preparation to add a Bounty to your bag. At the start of Power-Up you must return a Bounty or Utility token to the supply.',DoubleOrNothing:'After collecting a bounty, add another Bounty to your arsenal from the supply.',Czarnian:'The first time Lobo’s damage counter would drop to 1 or less, he immediately recovers 10, then keeps resolving the damage. Removed from the game after use.'};
-const INFO_G={batarang:['Batarang','Deals 2 additional damage. You must already be dealing damage (your damage pool, finisher or an Explosive Batarang).'],smoke:['Smoke Pellet','Reduces damage dealt to you by 2.'],contingency:['Contingency','Play at the end of the Combat Phase to store an unused token. It is added to your current draw at the start of your next Preparation Phase.'],grapple:['Grapple Gun','Gives one Agility bonus: use it to activate an ability in place of an Agility token.'],electro:['Electro-pulse','Play after Preparation, before bonuses and allocation: your opponent returns their last drawn token to their bag.']};
+const INFO_G={batarang:['Batarang','Deals 2 additional damage. You must already be dealing damage (your damage pool, finisher or an Explosive Batarang).'],smoke:['Smoke Pellet','Reduces damage dealt to you by 2.'],contingency:['Contingency','At the end of the Combat Phase, store up to 2 unused tokens here. Next Preparation phase, add them to your current draw, then place this card on the bottom of the gadget deck.'],grapple:['Grapple Gun','Gives one Agility bonus: use it to activate an ability in place of an Agility token.'],electro:['Electro-pulse','At the end of the Preparation Phase, if an opponent did not trigger a crisis, discard the last token they drew this turn. It can be a crisis token on their meter.']};
 const INFO_TK={C:'Activates abilities, or deals 1 damage if left unused.',R:'Activates abilities AND counts toward your resource pool for buying.',A:'Activates abilities.',F:'Activates abilities, OR when drawn you may discard it to peek at the next challenge card.',X:'Draw 3 and you trigger a crisis: no Combat, a limited buy.',K:'Added by an opponent from turn 3 for 6 resources. Counts as 2 crisis tokens when drawn and isn’t counted as a non-crisis token.',Cr:'Your character’s token, used to activate abilities and the finisher.',U:'Substitutes for any x1 Combat, Resource, Agility or Focus token when activating an ability.',RV:'When drawn, place it on your board. Use it right after drawing any token to return that token to the bag and redraw.',
  YS:'Superman: 2 Yellow Suns can replace any 1 token. Supergirl: recover 1 when drawn; fuels her abilities.',RS:'Supergirl: take 1 damage when drawn.',SF:'The Flash: 2 = 1 Agility; 1 prevents 2 damage; 2 remove a crisis token from your meter; 3 deal 4 damage. Spend more than 2 in a turn and 2 are removed at rebalancing.',H:'Cheetah: 2 = 1 Resource, 3 = any basic token. Spend 3 to undo a 3rd crisis token. Gained from your opponent’s unused tokens.',SH:'Darkseid: defend against 2 damage.',CMD:'Darkseid: reduces the cost to buy or activate a Critical Mass token by 3.',RL:'Lex Luthor: replaces any basic token; the ability deals +2 damage per Relic used.',M:'Clayface: fuels his abilities; any 2 Mass of Clay / Structural Integrity substitute for 1 basic token.',SI:'Clayface: fuels his abilities; any 2 Mass of Clay / Structural Integrity substitute for 1 basic token.',B:'Lobo: counts as a Resource when activating abilities; not a non-crisis token at rebalancing.'};
 const INFO_K={x2:'Double token: worth 2 of its type, and can be split between two abilities.',pu:'Power-Up: worth 1 of its type, plus — Combat: recover 2 when drawn; Resource: one extra purchase at 1 less; Agility: when drawn, draw 2 more and keep 1; Focus: when drawn, remove a crisis token from your meter.',cm:'Critical Mass: buy it with 10 tokens of its type in your current draw, including any used on abilities this turn (x2 counts 2, bonus tokens count, no resources spent). When drawn, activate it with 10 tokens of its type to injure your opponent instantly.'};
