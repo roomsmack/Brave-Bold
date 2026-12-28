@@ -118,6 +118,8 @@ button:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus
 .rlslot.on{border-style:solid; border-color:#5b3c88; background:#e6dcf2}
 .ystag{flex-basis:100%; display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; font-size:12px; font-weight:700; color:#8a5a00} .ystag .ysw{display:inline-flex; align-items:center; gap:2px; padding:2px 6px 2px 3px; border-radius:999px; background:#fff3c4; border:1.5px solid #e0a800} .ystag .ysw .tk{width:18px; height:18px} .ystag em{font-style:normal}
 .rltag{flex-basis:100%; font-size:12px; font-weight:700; color:#5b3c88}
+.sfline{margin:6px 0; padding:6px 10px; border-left:3px solid #c8102e; background:#fdf0ee; color:#5a1a12; font-weight:600} .sfline.over{background:#fde2dc; color:#8f1409; border-left-width:5px}
+.ystag.sf{color:#8f1409} .ystag.sf .ysw{background:#fdf0ee; border-color:#c8102e}
 .rlwarn{margin:6px 0; padding:6px 10px; border-left:3px solid #5b3c88; background:#efe8f7; color:#3d2860; font-weight:600}
 .slot{display:inline-flex; align-items:center; gap:1px; padding:1px; border-radius:12px; background:var(--grey)}
 .or{font-size:11px; color:var(--muted); margin:0 1px}
@@ -1362,7 +1364,7 @@ class Game {
       if (!s){ this.log(role==='respond'?`${p.name} does not respond`:`${p.name} makes no further attacks`,'info'); return null; }
       if (p.st.lassoed && s.abil.id!==p.st.lassoed && (s.abil.plusOf||s.abil.id)!==p.st.lassoed){ this.log(`${p.name} is under the Lasso and can't use ${s.abil.name}`,'info'); return null; }
       const sol=this.solve(p,[s]); if (!sol){ this.log(`${p.name} can't pay for ${s.abil.name}`,'info'); return null; }
-      this.spend(p,sol); await this.payNoEscape(p,sol); p.st.sol=sol; s.ai=0; p.st.chosen.push(s); p.st.exUsed=(p.st.exUsed||0)+1; if (p.st.lassoed) p.st.lassoSpent=true;
+      this.spend(p,sol); await this.payNoEscape(p,sol); p.st.sol=sol; p.st.solTurn=this.turn; s.ai=0; p.st.chosen.push(s); p.st.exUsed=(p.st.exUsed||0)+1; if (p.st.lassoed) p.st.lassoSpent=true;
       if (!this.T.firstAbil[p.idx]) this.T.firstAbil[p.idx]=s;
       this.T.exN++;
       this.log(`${role==='respond'?`${p.name} responds`:`Attack ${this.T.exN}: ${p.name}`} with ${s.abil.name}${s.params&&s.params.x?` (${s.params.x})`:''}`,'act');
@@ -1381,7 +1383,7 @@ class Game {
     const T=this.T; T.clay=true; T.exN=0; T.exLog=[];
     const cf=this.players.find(p=>p.def.key==='clayface'), op=this.opp(cf), ord=this.order();
     this.log('Clayface is in play: no damage pools. Attacks and responses resolve one at a time.','info');
-    for (const p of this.players){ p.st.allocTok=new Set(); p.st.allocBonus=new Set(); p.st.comps=[]; p.st.chosen=[]; p.st.sepAttacks=[]; p.st.exDealt=0; p.st.exUsed=0; p.st.exSF=0; p.st.exFirst=false; p.st.justTaken=0; p.st.sol=this.solve(p,[]);
+    for (const p of this.players){ p.st.allocTok=new Set(); p.st.allocBonus=new Set(); p.st.comps=[]; p.st.chosen=[]; p.st.sepAttacks=[]; p.st.exDealt=0; p.st.exUsed=0; p.st.exSF=0; p.st.exFirst=false; p.st.justTaken=0; p.st.sol=this.solve(p,[]); p.st.solTurn=this.turn;
       p.st.exAllow = p.defeated?0 : !p.st.crisis? 99 : 0; }
     for (const p of ord){ if (p.defeated||!p.st.crisis) continue; let allow=false; // Loyal Companion / Superman card: one ability on a crisis turn
       if (this.card && this.card.key==='su_5') allow=true;
@@ -1406,7 +1408,7 @@ class Game {
       const res=await this.ask(p,'combat',{abilities:[], finisher:fin, exchange:{role:'finisher', n:T.exN, opp:this.opp(p).name}});
       if (!(res && res.fin)) continue;
       let sol2=sol; if (res.finParams && Object.keys(res.finParams).length){ fs.params=res.finParams; sol2=this.solve(p,[fs])||sol; if (sol2===sol) fs.params={}; } /* Relics chosen for the finisher's Focus */
-      this.spend(p,sol2); await this.payNoEscape(p,sol2); p.st.sol=sol2; fs.ai=0; p.st.chosen.push(fs); this.log(`${p.name} triggers ${fin.name}`,'act');
+      this.spend(p,sol2); await this.payNoEscape(p,sol2); p.st.sol=sol2; p.st.solTurn=this.turn; fs.ai=0; p.st.chosen.push(fs); this.log(`${p.name} triggers ${fin.name}`,'act');
       if (fin.fx) await fin.fx(this,p,fs); if (this.over) return; await this.exFlush(); if (this.over) return; }
     for (const p of ord){ if (p.defeated || this.over || p.st.crisis) continue; const o=this.opp(p); if (o.defeated) continue;
       let uc=p.draw.filter(t=>t.t==='C' && !this.isAllocated(p,t)).reduce((s,t)=>s+(t.k==='x2'?2:1),0) + (p.st.bonusUnits||[]).filter((b,i)=>b.c==='C' && !p.st.allocBonus.has(i)).length;
@@ -1440,7 +1442,7 @@ class Game {
     let sol = this.solve(p, sel);
     if (!sol){ this.log(`${p.name}'s ability selection is invalid — activating nothing`,'info'); sel=[]; sol=this.solve(p,[]); }
     this.commitAlloc(p, sol); await this.payNoEscape(p,sol);
-    p.st.chosen=sel; p.st.sol=sol;
+    p.st.chosen=sel; p.st.sol=sol; p.st.solTurn=this.turn;
     if (p.def.afterCommit) await p.def.afterCommit(this,p,sol);
     if (sel.length) this.log(`${p.name} activates: ${sel.map((s,ai)=>s.abil.name+(s.params&&s.params.x?` (${s.params.x})`:'')+ysNote(sol,ai)).join(', ')}`,'act');
     else this.log(`${p.name} activates no abilities`,'act');
@@ -1478,7 +1480,7 @@ class Game {
     // SF 3 tokens -> 4 damage separately
     if (p.def.key==='flash'){
       let sf=p.draw.filter(t=>t.t==='SF'&&!this.isAllocated(p,t));
-      while (sf.length>=3){ const u=await this.yesno(p,'Spend 3 Speedforce to deal 4 damage?'); if(!u) break;
+      while (sf.length>=3){ const u=await this.yesno(p,'Spend 3 Speedforce to deal 4 damage?'+this.sfWarn(p,3)); if(!u) break;
         for (const t of sf.slice(0,3)){ p.draw.splice(p.draw.indexOf(t),1); p.discard.push(t); p.st.sfSpent++; }
         p.st.sepAttacks.push({amt:4,label:'Speedforce',tag:'sf'}); sf=p.draw.filter(t=>t.t==='SF'&&!this.isAllocated(p,t)); }
     }
@@ -1644,9 +1646,17 @@ class Game {
     if (this.canUse(p,'DestinyShift') && !p.st.crisis && p.meter.length && !(this.card&&this.card.key==='ds_1')) a.push({id:'destiny',label:'Destiny Shift: return a crisis token from your meter to your bag'});
     if (this.canUse(p,'PredatoryForm') && !p.st.crisis && p.meter.length && p.draw.filter(t=>(t.t==='M'||t.t==='SI')&&!this.isAllocated(p,t)).length>=2 && !(this.card&&this.card.key==='ds_1')) a.push({id:'predatory',label:'Predatory Form: discard 2 clay tokens to return a crisis token from your meter to your bag'});
     if (this.canUse(p,'Subversion') && !(this.card&&this.card.key==='ds_1') && (this.opp(p).draw.some(t=>!this.isAllocated(this.opp(p),t)) || p.draw.some(t=>!this.isAllocated(p,t)))) a.push({id:'subversion',label:'Subversion: discard a token from a current draw'});
-    if (this.canSfClear(p)) a.push({id:'sfclear',label:'Speedforce: spend 2 to return a crisis token from your meter to your bag'});
+    if (this.canSfClear(p)) a.push({id:'sfclear',label:'Speedforce: spend 2 to return a crisis token from your meter to your bag.'+this.sfWarn(p,2)});
     return a; }
   canSfClear(p){ return p.def.key==='flash' && !p.st.crisis && !(this.card&&this.card.key==='ds_1') && p.meter.length>0 && p.draw.filter(t=>t.t==='SF'&&!this.isAllocated(p,t)).length>=2; } /* 2 Speedforce: remove a crisis token already on the meter (FAQ) */
+  sfTurnSpent(p, preview){ /* Speedforce spent this turn, as rebalancing will count it. preview: a token plan not yet committed */
+    const fresh=p.st.solTurn===this.turn, ex=fresh?(p.st.exSF||0):0; const cnt=s=>{ let n=0; if (s) s.items.forEach((it,i)=>{ if (s.used[i]&&it.c==='SF') n++; }); return n; };
+    if (preview) return (p.st.sfSpent||0)+ex+cnt(preview);
+    return (p.st.sfSpent||0)+Math.max(fresh?cnt(p.st.sol):0, ex); }
+  sfWarn(p, add){ if (p.def.key!=='flash') return ''; const cur=this.sfTurnSpent(p), nx=cur+add; /* the penalty is a flat 2, however far past the limit */
+    if (cur>2) return ` You're already over the limit this turn (${cur} spent), so this costs no extra Speedforce.`;
+    if (nx>2) return ` Warning: this puts you at ${nx} Speedforce spent this turn, so 2 Speedforce will be removed at rebalancing.`;
+    return ` (${nx} of 2 Speedforce spent this turn.)`; }
   sfClear(p){ if (!this.canSfClear(p)) return; for (let i=0;i<2;i++){ const t=p.draw.find(x=>x.t==='SF'&&!this.isAllocated(p,x)); p.draw.splice(p.draw.indexOf(t),1); p.discard.push(t); p.st.sfSpent=(p.st.sfSpent||0)+1; }
     const x=p.meter.find(t=>t.t==='X')||p.meter[0]; p.meter.splice(p.meter.indexOf(x),1); p.bag.push(x); this.shuffleBag(p); this.log(`${p.name} spends 2 Speedforce to return ${tokName(x)} from the crisis meter to the bag`,'use'); this.upd(); }
   async doAnyTimeAct(p,id){
@@ -1790,9 +1800,18 @@ function dmg(g,p,s,amt,o){
 }
 function res(g,p,n,src){ p.st.resAbil=(p.st.resAbil||0)+n; g.log(`${p.name} gains +${n} resources (${src})`,'gain'); }
 function selfDamage(g,p,n,label){ g.applyHp(null,p,n,{label}); }
-function ysSubs(sol,ai){ return (sol && sol.subs && sol.subs[ai]||[]).filter(x=>x.c==='YS'); } /* Superman: 2 Yellow Suns standing in for 1 token */
-function ysNote(sol,ai){ const y=ysSubs(sol,ai); return y.length?` (${y.map(x=>`2 Yellow Suns for 1 ${TNAME[x.for]||x.for}`).join(', ')})`:''; }
-function ysTag(sol,ai){ const y=ysSubs(sol,ai); if (!y.length) return ''; return `<span class="ystag">${y.map(x=>`<span class="ysw">${unitChip('YS')}${unitChip('YS')}<em>for</em>${unitChip(x.for)}</span>`).join('')}<em>Yellow Suns stand in</em></span>`; }
+function sfLine(g,p,sol){ /* The Flash, Combat screen: Speedforce spent this turn, counting the token plan on screen */
+  if (p.def.key!=='flash') return ''; const n=g.sfTurnSpent(p,sol); if (!n) return '';
+  return n>2 ? `<p class="sfline over">Speedforce spent this turn: ${n}. Over the limit of 2, so 2 Speedforce will be removed at rebalancing.</p>` : `<p class="sfline">Speedforce spent this turn: ${n} of 2.</p>`; }
+function sfDefLine(g,p,d){ /* The Flash, defend screen */
+  if (p.def.key!=='flash' || !d.options.some(o=>o.tokT==='SF')) return ''; const cur=g.sfTurnSpent(p);
+  const k=UI.df.filter(id=>{ const o=d.options.find(x=>x.id===id); return o&&o.tokT==='SF'; }).length, nx=cur+k;
+  if (cur>2) return `<p class="sfline">Speedforce spent this turn: ${cur}. You're already over the limit, so blocking with more costs no extra Speedforce.</p>`;
+  if (nx>2) return `<p class="sfline over">Warning: with ${k} Speedforce selected you'll have spent ${nx} this turn, so 2 Speedforce will be removed at rebalancing.</p>`;
+  return `<p class="sfline">Speedforce spent this turn: ${nx} of 2${k?` with ${k} selected`:''}.${2-nx>0?` You can use ${2-nx} more without going over the limit.`:' Using any more goes over the limit: 2 would be removed at rebalancing.'}</p>`; }
+function ysSubs(sol,ai){ return (sol && sol.subs && sol.subs[ai]||[]).filter(x=>x.c==='YS'||x.c==='SF'); } /* Superman: 2 Yellow Suns for any 1 token; The Flash: 2 Speedforce for 1 Agility */
+function ysNote(sol,ai){ const y=ysSubs(sol,ai); return y.length?` (${y.map(x=>`2 ${x.c==='SF'?'Speedforce':'Yellow Suns'} for 1 ${TNAME[x.for]||x.for}`).join(', ')})`:''; }
+function ysTag(sol,ai){ const y=ysSubs(sol,ai); if (!y.length) return ''; const sf=y.some(x=>x.c==='SF'); return `<span class="ystag${sf?' sf':''}">${y.map(x=>`<span class="ysw">${unitChip(x.c)}${unitChip(x.c)}<em>for</em>${unitChip(x.for)}</span>`).join('')}<em>${sf?'Speedforce stands in':'Yellow Suns stand in'}</em></span>`; }
 function itemsOfAbility(g,p,s){ const sol=p.st.sol; return sol? sol.assign[s.ai].map(i=>sol.items[i]):[]; }
 function countUsed(g,p,s,cls){ return itemsOfAbility(g,p,s).filter(it=>it.c===cls).length; }
 async function recoveryDraw(g,p,n){ const out=[]; for (let i=0;i<n;i++){ const t=g.rawDraw(p); if(!t) break; out.push(t);} g.log(`${p.name}'s recovery draw: ${out.map(tokName).join(', ')||'nothing'}`,'info');
@@ -1984,7 +2003,7 @@ const FLASH = defaults({
     if (g.canUse(p,'HitFirst')){ const dm=p.st.comps.filter(c=>c.abil&&c.amt>0&&!c.indef); if (dm.length){ const pick=await g.choose(p,'Use Hit First to make one ability indefensible?',dm.map((c,i)=>({id:String(i),label:`${c.src} (${c.amt})`})),{optional:true}); if (pick!==null&&pick!==undefined){ await g.useMk(p,'HitFirst'); dm[+pick].indef=true; } } }
   },
   async powerStart(g,p){ if (g.canUse(p,'CaseReopened') && g.cdiscard.length>0){ const u=await g.ask(p,'react',{title:'Use Case Reopened (shuffle a challenge card from the discard pile back into the deck)?',kind:'case'}); if (u){ await g.useMk(p,'CaseReopened'); let k=0; if (p.human && g.cdiscard.length>1){ const pk=await g.choose(p,'Case Reopened: shuffle which challenge card back into the deck? (the current card stays in effect this turn)',g.cdiscard.map((c,i)=>({id:String(i),label:c.name+(c===g.card?' (current card)':'')}))); k=+pk||0; } const c=g.cdiscard.splice(k,1)[0]; g.deck.push(c); g.rng.shuffle(g.deck); g.log(`"${c.name}" is shuffled back into the challenge deck`,'info'); } } },
-  rebalanceHook(g,p){ const sol=p.st.sol; let fromSol=0; if (sol) sol.items.forEach((it,i)=>{ if (sol.used[i]&&it.c==='SF') fromSol++; }); let used=(p.st.sfSpent||0)+Math.max(fromSol, p.st.exSF||0); /* exSF sums every Clayface exchange window */ if (used>2){ let n=2; for (const z of ['draw','discard','bag']){ p[z]=p[z].filter(t=>{ if(n>0&&t.t==='SF'){ n--; p.supply.SF++; return false;} return true; }); } g.log(`${p.name} spent ${used} Speedforce — 2 are removed`,'info'); } },
+  rebalanceHook(g,p){ const sol=p.st.solTurn===g.turn?p.st.sol:null; /* only this turn's allocation: after a crisis turn p.st.sol still holds last turn's */ let fromSol=0; if (sol) sol.items.forEach((it,i)=>{ if (sol.used[i]&&it.c==='SF') fromSol++; }); let used=(p.st.sfSpent||0)+Math.max(fromSol, p.st.exSF||0); /* exSF sums every Clayface exchange window */ if (used>2){ let n=2; for (const z of ['draw','discard','bag']){ p[z]=p[z].filter(t=>{ if(n>0&&t.t==='SF'){ n--; p.supply.SF++; return false;} return true; }); } g.log(`${p.name} spent ${used} Speedforce — 2 are removed`,'info'); } },
   extraCrisisAvoid:true, prepEndInCrisis:true, /* Forensic Analysis works after a crisis too (FAQ) */
   challenges:[
     {key:'fl_1',name:'Speed Lab',text:'After rebalancing this turn, draw one token randomly from the bag. If it is a Combat, Resource, Agility or Focus, add an x1 of that type to your bag.',afterRebalance:async g=>{ for (const p of g.players){ if (p.defeated) continue; const t=p.bag[g.rng.int(p.bag.length)]; if (t && BASIC.includes(t.t)){ const n=g.takeFromSupply(p,t.t+':x1'); if(n){ p.bag.push(n); g.log(`${p.name} adds a ${tokName(n)} (challenge card)`,'gain'); } } } }},
@@ -3163,7 +3182,7 @@ function actionHtml(g){
     case 'clash': return `<h3>Damage</h3><p>See how much damage each side is dealing.</p><div class="btns"><button class="pri" data-a="clashgo">Continue</button></div>`;
     case 'recap': return `<h3>Recovery</h3><p>See what each player drew and gained this Watchtower.</p><div class="btns"><button class="pri" data-a="recapgo">Continue</button></div>`;
     case 'crisis': return `<h3>Crisis triggered</h3><p>You skip Combat this turn and go to Resupply.</p><div class="btns"><button class="pri" data-a="crisisgo">Go to Resupply</button></div>`;
-    case 'defend': { const tot=d.amt; return `<h3>Incoming damage</h3><p>${esc(d.att?d.att.name:'The challenge card')} is dealing <b>${tot}</b> ${esc(d.label)}${d.defensible!==undefined&&d.defensible!==tot?` (${d.defensible} can be prevented)`:''}. Choose defenses to use.</p><div class="btns col">${d.options.map(o=>`<button class="${UI.df.includes(o.id)?'on':''}" data-a="df" data-v="${o.id}">${esc(o.label)}</button>`).join('')}</div><div class="btns"><button class="pri" data-a="dfok">${UI.df.length?'Use selected':'Take the damage'}</button></div>`; }
+    case 'defend': { const tot=d.amt; return `<h3>Incoming damage</h3><p>${esc(d.att?d.att.name:'The challenge card')} is dealing <b>${tot}</b> ${esc(d.label)}${d.defensible!==undefined&&d.defensible!==tot?` (${d.defensible} can be prevented)`:''}. Choose defenses to use.</p><div class="btns col">${d.options.map(o=>`<button class="${UI.df.includes(o.id)?'on':''}" data-a="df" data-v="${o.id}">${esc(o.label)}</button>`).join('')}</div>${sfDefLine(g,p,d)}<div class="btns"><button class="pri" data-a="dfok">${UI.df.length?'Use selected':'Take the damage'}</button></div>`; }
     case 'buy': return buyHtml(g,p,d);
     case 'armouryReplace': return `<h3>Armoury</h3><p>Nobody bought from the Hall of Justice Armoury. You may replace up to 2 of its tokens.</p><div class="chips big">${g.armoury.map(t=>`<button class="tkbtn ${UI.ar.includes(t.id)?'on':''}" data-a="ar" data-v="${t.id}">${chip(t)} ${esc(tokName(t))}</button>`).join('')}</div><div class="btns"><button class="pri" data-a="arok">${UI.ar.length?'Replace selected':'Keep them'}</button></div>`;
   }
@@ -3184,7 +3203,7 @@ function clayFinLater(g,p,d){ /* Clayface Combat: the finishing move comes after
 function myAbilities(g,p){
   const pd=UI.pending;
   if (pd && pd.type==='combat' && pd.p===p && UI.cs){
-    const d=pd.data, sel=csSel(g,p); const {rows,isOn,canAdd}=combatRows(g,p,d,sel); const psol=p.def.key==='superman'?g.solve(p,sel):null;
+    const d=pd.data, sel=csSel(g,p); const {rows,isOn,canAdd}=combatRows(g,p,d,sel); const psol=(p.def.key==='superman'||p.def.key==='flash')?g.solve(p,sel):null;
     return rows.map(r=>{ const on=isOn(r), can=canAdd(r);
       const pr=r.a.param&&on?`<span class="stepper sm"><button data-a="pm" data-v="${r.a.id}">−</button><b>${UI.cs.sel[r.a.id].x}</b><button data-a="pp" data-v="${r.a.id}">+</button><em>${esc(r.a.param.label)}</em></span>`:'';
       return `${r.fin?'<div class="finlab">Finishing move</div>':''}<div class="br ${on?'on ready':can?'ready':'no'}" data-rk="${esc(r.a.id)}"><button class="abb" data-a="${r.fin?'tfin':'tab'}" data-v="${r.a.id}" ${(!can&&!on)?'disabled':''} aria-pressed="${on}"><span class="ck">${on?'✓':''}</span><span class="brn">${esc(r.a.name)}</span></button><div class="rec">${recipeCombat(g,p,r,on)}${on&&psol?ysTag(psol,sel.findIndex(x=>x.abil.id===r.a.id && !!x.isFin===r.fin)):''}</div><div class="brd">${dmgLabel(p,r.a)}</div>${r.a.text?`<div class="brt">${esc(r.a.text)}</div>`:''}${pr}</div>`; }).join('')+clayFinLater(g,p,d);
@@ -3204,11 +3223,11 @@ function combatHtml(g,p,d){
   const lasso = p.st.lassoed? `<p class="warn">Lasso of Truth: only ${esc((d.abilities.find(a=>a.id===p.st.lassoed)||{}).name||'')} may deal damage this turn.</p>`:'';
   const limit = (p.st.limitOne? `<p class="warn">Crisis turn: you may activate one ability. Picking another replaces it.</p>`:'') + relicHint(g,p);
   if ($('#playarea')){ const picked=rows.filter(isOn); return `<h3>Combat</h3><p class="muted">Tick the abilities to activate on your board, on the left. Tokens are allocated for you, and the ones used dim on the table.</p>${lasso}${limit}
-  ${picked.length?`<div class="chips">${picked.map(r=>`<span class="bd first">${esc(r.a.name)}</span>`).join('')}</div>`:''}<p class="info">${info}</p>${relicUnusedLine(g,p,sel)}<div class="btns"><button class="pri" data-a="cok" ${ok?'':'disabled'}>${sel.length?'Activate':'Activate nothing'}</button></div>`; }
+  ${picked.length?`<div class="chips">${picked.map(r=>`<span class="bd first">${esc(r.a.name)}</span>`).join('')}</div>`:''}<p class="info">${info}</p>${relicUnusedLine(g,p,sel)}${sfLine(g,p,sol)}<div class="btns"><button class="pri" data-a="cok" ${ok?'':'disabled'}>${sel.length?'Activate':'Activate nothing'}</button></div>`; }
   return `<h3>Combat — activate abilities</h3><p class="muted">Tick abilities to activate. Tokens are allocated automatically; used tokens dim in your draw.</p>${lasso}${limit}
   <div class="abl">${rows.map(r=>{ const on=isOn(r), can=canAdd(r); const pr=r.a.param&&on?`<span class="stepper sm"><button data-a="pm" data-v="${r.a.id}">−</button><b>${UI.cs.sel[r.a.id].x}</b><button data-a="pp" data-v="${r.a.id}">+</button><em>${esc(r.a.param.label)}</em></span>`:'';
     return `<div class="ab ${on?'on':''} ${can?'':'no'} ${r.fin?'fin':''}"><button class="abb" data-a="${r.fin?'tfin':'tab'}" data-v="${r.a.id}" ${(!can&&!on)?'disabled':''} aria-pressed="${on}"><span class="ck">${on?'✓':''}</span><span class="abn">${r.fin?'Finisher: ':''}${esc(r.a.name)}</span><span class="abd">${dmgLabel(p,r.a)}</span></button><div class="rec">${recipeCombat(g,p,r,on)}</div>${r.a.text?`<div class="abt">${esc(r.a.text)}</div>`:''}${pr}</div>`; }).join('')}</div>
-  <p class="info">${info}</p>${relicUnusedLine(g,p,sel)}<div class="btns"><button class="pri" data-a="cok" ${ok?'':'disabled'}>${sel.length?'Activate':'Activate nothing'}</button></div>`;
+  <p class="info">${info}</p>${relicUnusedLine(g,p,sel)}${sfLine(g,p,sol)}<div class="btns"><button class="pri" data-a="cok" ${ok?'':'disabled'}>${sel.length?'Activate':'Activate nothing'}</button></div>`;
 }
 // ---------- Clayface's modified Combat Phase: one step at a time ----------
 function exLogHtml(g){ const L=(g.T.exLog||[]); if (!L.length) return '';
@@ -3229,7 +3248,7 @@ function exchangeHtml(g,p,d){
     : `<button class="pri" data-a="cok" ${picked&&ok?'':'disabled'}>${picked?`${X.role==='respond'?'Respond':'Attack'} with ${esc(picked.a.name)}`:X.role==='respond'?'Pick a response':'Pick an ability'}</button>${X.must?'':`<button data-a="cpass">${X.role==='respond'?"Don't respond":'Stop attacking'}</button>`}`;
   const imit = (X.imit&&X.imit.length)? `<div class="sect">Uncanny Imitation <span class="muted">· free, doesn't use your ${X.role==='respond'?'response':'attack'}</span></div><div class="btns">${X.imit.map(c=>`<button data-a="imit" data-v="${c.i}">Imitate ${esc(c.label)}</button>`).join('')}</div>`:'';
   const list = onTable? '' : `<div class="abl">${rows.map(r=>{ const on=isOn(r), can=canAdd(r); return `<div class="ab ${on?'on':''} ${can?'':'no'} ${r.fin?'fin':''}"><button class="abb" data-a="${r.fin?'tfin':'tab'}" data-v="${r.a.id}" ${(!can&&!on)?'disabled':''} aria-pressed="${on}"><span class="ck">${on?'✓':''}</span><span class="abn">${r.fin?'Finisher: ':''}${esc(r.a.name)}</span><span>${dmgLabel(p,r.a)}</span></button><div class="rec">${recipeCombat(g,p,r,on)}</div></div>`; }).join('')}</div>`;
-  return `<div class="exhd"><span class="lab">Clayface combat</span><button class="linkbtn" data-a="clayrules">Rules</button></div><h3>${step}</h3>${relicUnusedLine(g,p,sel)}<div class="btns">${btn}</div><p>${explain}</p>${p.st.lassoed?`<p class="warn">Lasso of Truth: you may only use ${esc((d.abilities.find(a=>a.id===p.st.lassoed)||{}).name||'the named ability')} or Uncanny Imitation.</p>`:''}
+  return `<div class="exhd"><span class="lab">Clayface combat</span><button class="linkbtn" data-a="clayrules">Rules</button></div><h3>${step}</h3>${relicUnusedLine(g,p,sel)}${sfLine(g,p,sol)}<div class="btns">${btn}</div><p>${explain}</p>${p.st.lassoed?`<p class="warn">Lasso of Truth: you may only use ${esc((d.abilities.find(a=>a.id===p.st.lassoed)||{}).name||'the named ability')} or Uncanny Imitation.</p>`:''}
     ${relicHint(g,p)}${list}${imit}${exLogHtml(g)}`;
 }
 const CLAY_RULES=(x)=>`<div class="crisisx clayx"><div class="cxdiscs">${x.disc||''}</div>
