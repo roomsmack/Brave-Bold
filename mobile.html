@@ -819,7 +819,7 @@ class Game {
       p.st.hitFirst=null; p.st.lastDaughter=null; p.st.comps=[]; p.st.resAbil=0; p.st.allIndefSelf=false; p.st.extraCrisisRebal=0; p.st.discountOne=0; p.st.crisisRedrawUsed=false; }
   }
 
-  resetCardFlags(){ Object.assign(this.T,{noSub:false,noSpecials:false,allIndef:false,noPrevent:false,onlyPurchased:false,cardRes:0}); }
+  resetCardFlags(){ Object.assign(this.T,{noSub:false,noSpecials:false,allIndef:false,noPrevent:false,noMod:false,onlyPurchased:false,cardRes:0}); }
   // ---------- main loop ----------
   async run(){
     await this.setup();
@@ -902,7 +902,7 @@ class Game {
     let indef = !!(o.indef || this.T.allIndef || (att && att.st.allIndefSelf));
     const label=o.label||'damage';
     if (att && att!==def && att.def.key==='superman' && !o.isPool && !o.isAttack){ /* the damage pool (and Clayface-style attacks) get Heightened Senses in Combat; everything else gets it here */
-      while (this.canUse(att,'HeightenedSenses')){ const u=await this.ask(att,'react',{title:`Use Heightened Senses to add 1 damage to this ${label} (${amt} damage)?`,kind:'hs_dmg',amt}); if (!u) break; await this.useMk(att,'HeightenedSenses'); amt++; this.log(`${att.name} adds 1 damage with Heightened Senses`,'use'); } }
+      while (this.canUse(att,'HeightenedSenses') && !this.T.noMod){ const u=await this.ask(att,'react',{title:`Use Heightened Senses to add 1 damage to this ${label} (${amt} damage)?`,kind:'hs_dmg',amt}); if (!u) break; await this.useMk(att,'HeightenedSenses'); amt++; this.log(`${att.name} adds 1 damage with Heightened Senses`,'use'); } }
     // defenses
     let preventable = !this.T.noPrevent && o.preventable!==false;
     if (preventable && ((att && att!==def) || o.fromCard) && o.allowDefense!==false){ /* challenge-card damage can be defended too, e.g. Smoke Pellet (FAQ) */
@@ -1419,7 +1419,7 @@ class Game {
       if (fin.fx) await fin.fx(this,p,fs); if (this.over) return; await this.exFlush(); if (this.over) return; }
     for (const p of ord){ if (p.defeated || this.over || p.st.crisis) continue; const o=this.opp(p); if (o.defeated) continue;
       let uc=p.draw.filter(t=>t.t==='C' && !this.isAllocated(p,t)).reduce((s,t)=>s+(t.k==='x2'?2:1),0) + (p.st.bonusUnits||[]).filter((b,i)=>b.c==='C' && !p.st.allocBonus.has(i)).length;
-      const perC=(p.def.key==='supergirl' && p.st.crisisDrawn===2)?2:1; if (p.st.bracelets||p.st.lassoed) uc=0; let amt=uc*perC; if (this.card && this.card.key==='ww_4') amt=Math.min(3,amt);
+      const perC=(p.def.key==='supergirl' && p.st.crisisDrawn===2 && !this.T.noMod)?2:1; if (p.st.bracelets||p.st.lassoed) uc=0; let amt=uc*perC; if (this.card && this.card.key==='ww_4') amt=Math.min(3,amt);
       if (amt>0){ this.log(`${p.name}'s ${uc} unused Combat token${uc===1?'':'s'} deal${uc===1?'s':''} ${amt}`,'info'); await this.exDeal(p,o,[{src:'Unused Combat',amt,indef:!!(this.card&&this.card.key==='sg_4'),tag:'combat'}],'unused Combat'); } }
     for (const p of ord){ if (p.defeated || this.over) continue; const o=this.opp(p); if (o.defeated) continue; p.st.pool={comps:[],total:0}; await this.resolveAttacks(p,o); if (this.over) return; }
   }
@@ -1433,7 +1433,7 @@ class Game {
         case 'res': p.st.resBonus+=b[1]; break;
         case 'unit': for (let i=0;i<(b[2]||1);i++) p.st.bonusUnits.push({c:b[1]}); break;
         case 'heal': this.heal(p,b[1],'bonus'); break;
-        case 'dmg': p.st.dmgBonus+=b[1]; break;
+        case 'dmg': if (this.T.noMod){ this.log(`Shield Wall: ${p.name}'s +${b[1]} damage bonus doesn't apply`,'info'); break; } p.st.dmgBonus+=b[1]; break;
         default: if (p.def.bonusEffect) await p.def.bonusEffect(this,p,b);
       }
     }
@@ -1507,7 +1507,7 @@ class Game {
     let comps = (p.st.comps||[]).slice();
     // unused combat
     let uc = this.unusedCombatUnits(p);
-    const perC = (p.def.key==='supergirl' && p.st.crisisDrawn===2)?2:1;
+    const perC = (p.def.key==='supergirl' && p.st.crisisDrawn===2 && !this.T.noMod)?2:1; /* Shield Wall: no modified damage */
     if (p.st.bracelets) uc=0;
     if (p.st.lassoed) uc=0;
     let ucDmg = uc*perC;
@@ -1798,7 +1798,7 @@ function A_(id,name,r,o){ return Object.assign({id,name,r},o||{}); }
 // push an ability damage component (applies generic per-ability modifiers)
 function dmg(g,p,s,amt,o){
   o=o||{};
-  if (p.def.key==='lex') amt += 2*g.relicsIn(p,s.ai);
+  if (p.def.key==='lex' && !g.T.noMod) amt += 2*g.relicsIn(p,s.ai); /* Shield Wall: Relics still pay, but add no damage */
   const base=s.abil.plusOf||s.abil.id;
   const c={src:s.abil.name, amt, indef:!!o.indef, abil:s.abil.id, abilBase:base, tag:'ab:'+base, ai:s.ai, reqCount:(s.abil.recipeFor?s.abil.recipeFor(g,p,s.params||{}):s.abil.r).length,
     needsCrest:(s.abil.recipeFor?s.abil.recipeFor(g,p,s.params||{}):s.abil.r).some(sl=>JSON.stringify(sl).includes('Cr'))};
@@ -1884,7 +1884,7 @@ const BATMAN = defaults({
     const o=g.opp(p);
     if (g.canUse(p,'ExplosiveBatarang')){ let n=p.mk.ExplosiveBatarang; while(n-->0){ const u=await g.ask(p,'react',{title:'Use Explosive Batarang (3 indefensible damage)?',kind:'eb'}); if(!u) break; if (await g.targetedSpecial(p,o,'ExplosiveBatarang')) p.st.sepAttacks.push({amt:3,indef:true,label:'Explosive Batarang',tag:'eb'}); } }
     const dealing=()=> (p.st.comps||[]).some(c=>c.tp||c.amt>0) || (p.st.sepAttacks||[]).length>0 || (p.st.chosen||[]).some(s=>s.isFin) || (!p.st.bracelets && !p.st.lassoed && g.unusedCombatUnits(p)>0); /* Batarang: you must already be dealing damage */
-    while (p.cards.some(c=>c.id==='batarang') && p.st.gadgetsPlayed<3 && !g.T.noSpecials && dealing()){ const u=await g.ask(p,'react',{title:'Play a Batarang (+2 damage to your damage pool)?',kind:'batarang'}); if(!u) break; g.playGadget(p,p.cards.findIndex(c=>c.id==='batarang')); p.st.comps.push({src:'Batarang',amt:2,tag:'gadget:batarang'}); }
+    while (p.cards.some(c=>c.id==='batarang') && p.st.gadgetsPlayed<3 && !g.T.noSpecials && !g.T.noMod && dealing()){ const u=await g.ask(p,'react',{title:'Play a Batarang (+2 damage to your damage pool)?',kind:'batarang'}); if(!u) break; g.playGadget(p,p.cards.findIndex(c=>c.id==='batarang')); p.st.comps.push({src:'Batarang',amt:2,tag:'gadget:batarang'}); }
     // resolve TP X now (after gadgets)
     for (const c of p.st.comps) if (c.tp){ let r=0; p.draw.forEach(t=>{ if(t.t==='R') r+=(t.k==='x2'?2:1); }); r+=(p.st.resBonus||0)+(p.st.resAbil||0)+(p.st.resAdj||0)+(g.T.cardRes||0); c.amt=Math.max(0,r)+p.st.gadgetsPlayed; /* resources as the resource pool counts them, so Gotham Skyline lowers X */ g.log(`Tactical Payback X = ${c.amt}`,'info'); }
   },
@@ -1923,7 +1923,7 @@ const SUPERMAN = defaults({
   },
   async combatOptions(g,p){
     const dealing=()=> (p.st.comps||[]).some(c=>c.amt>0) || (!p.st.bracelets && !p.st.lassoed && g.unusedCombatUnits(p)>0);
-    while (g.canUse(p,'HeightenedSenses') && dealing()){ const u=await g.ask(p,'react',{title:'Use Heightened Senses to add 1 damage to your damage pool?',kind:'hs_dmg'}); if (!u) break; await g.useMk(p,'HeightenedSenses'); p.st.comps.push({src:'Heightened Senses',amt:1,tag:'hs'}); }
+    while (g.canUse(p,'HeightenedSenses') && dealing() && !g.T.noMod){ const u=await g.ask(p,'react',{title:'Use Heightened Senses to add 1 damage to your damage pool?',kind:'hs_dmg'}); if (!u) break; await g.useMk(p,'HeightenedSenses'); p.st.comps.push({src:'Heightened Senses',amt:1,tag:'hs'}); }
   },
   beforeRebalance(g,p){ if (p.st.sunDipped){ const k=[...p.bag,...p.draw,...p.discard,...p.meter].find(t=>t.t==='K'); if (k){ g.removeTok(p,k); p.st.keepInDiscard=[k]; g.log('Sun-Dipped: Kryptonite stays in the discard this turn','info'); } p.st.sunDipped=false; } },
   oppShopExtras(g,sup,buyer){ // opponent can buy kryptonite for superman
@@ -1963,16 +1963,16 @@ const WONDERWOMAN = defaults({
     const x=(typeof WW_NORECX!=='undefined')?0:d.filter(t=>t.t==='X').length; for (let i=0;i<x;i++){ const pick=await g.choose(p,'Gain one: Lasso of Truth or Bracelets of Submission',[{id:'Lasso',label:'Lasso of Truth'},{id:'Bracelets',label:'Bracelets of Submission'}]); g.gain(p,pick); }
     returnAll(g,p,d); return {healed}; },
   poolMods(g,p,comps){
-    if (p.st.upgrades && p.st.upgrades.includes('sword')){ const cTok=p.draw.filter(t=>t.t==='C'); const sol=p.st.sol; if (cTok.length && sol){ const abilsWithC=new Set(); let allUsed=true; cTok.forEach(t=>{ let found=false; sol.assign.forEach((a,ai)=>a.forEach(i=>{ if(sol.items[i].tok===t){found=true; abilsWithC.add(ai);} })); if(!found) allUsed=false; }); if (allUsed && abilsWithC.size===1){ comps.push({src:'Amazonian Sword',amt:3,tag:'sword'}); } } }
+    if (p.st.upgrades && p.st.upgrades.includes('sword') && !g.T.noMod){ const cTok=p.draw.filter(t=>t.t==='C'); const sol=p.st.sol; if (cTok.length && sol){ const abilsWithC=new Set(); let allUsed=true; cTok.forEach(t=>{ let found=false; sol.assign.forEach((a,ai)=>a.forEach(i=>{ if(sol.items[i].tok===t){found=true; abilsWithC.add(ai);} })); if(!found) allUsed=false; }); if (allUsed && abilsWithC.size===1){ comps.push({src:'Amazonian Sword',amt:3,tag:'sword'}); } } }
     return comps;
   },
   async combatOptions(g,p){
-    if (typeof WW_NOWRATH==='undefined' && g.canUse(p,'Wrath') && p.st.crisisDrawn>0){ const o=g.opp(p); const expecting = (o.st.pool? o.st.pool.total>0 : true) || g.T.dmgTaken[p.idx]>0;
+    if (typeof WW_NOWRATH==='undefined' && g.canUse(p,'Wrath') && !g.T.noMod && p.st.crisisDrawn>0){ const o=g.opp(p); const expecting = (o.st.pool? o.st.pool.total>0 : true) || g.T.dmgTaken[p.idx]>0;
       if (expecting){ const u=await g.ask(p,'react',{title:`Use Wrath of the Amazon (+${(typeof WW_WRA!=='undefined'?WW_WRA:3)*p.st.crisisDrawn} damage; you drew ${p.st.crisisDrawn} crisis and are taking damage this turn)?`,kind:'wrath'}); if (u){ await g.useMk(p,'Wrath'); p.wrathUses=(p.wrathUses||0)+1; p.st.comps.push({src:'Wrath of the Amazon',amt:(typeof WW_WRA!=='undefined'?WW_WRA:3)*p.st.crisisDrawn,tag:'wrath'}); } } }
   },
   challenges:[
     {key:'ww_1',name:'Ba-Thooom',text:'Players may only assign Combat tokens to one ability during the Combat Phase this turn.'},
-    {key:'ww_2',name:'Shield Wall',text:'Damage dealt this turn may not be modified, prevented, reduced or delayed.',onReveal:async g=>{g.T.noPrevent=true;}},
+    {key:'ww_2',name:'Shield Wall',text:'Damage dealt this turn may not be modified, prevented, reduced or delayed.',onReveal:async g=>{g.T.noPrevent=true; g.T.noMod=true; g.log('Shield Wall: no prevention or delays, and no effect that adds +X to damage or halves it, this turn','info');}},
     {key:'ww_3',name:'Lasso Strike',text:'If you do not allocate all your Combat tokens this turn, your damage pool is reduced to zero.'},
     {key:'ww_4',name:'Protector',text:'Each player may only deal a maximum of 3 damage from unused Combat tokens this turn.'},
     {key:'ww_5',name:'Godly Storm',text:'During the Preparation Phase, make draws in player order this turn; any crisis tokens drawn apply to all players.'},
@@ -2045,10 +2045,10 @@ const SUPERGIRL = defaults({
   async combatStart(g,p){ if (g.canUse(p,'RelentlessFury')){ const u=await g.ask(p,'react',{title:'Use Relentless Fury (Red Suns count as Combat this turn; unused Red Suns +2 damage if at 20 or less)?',kind:'fury'}); if (u){ await g.useMk(p,'RelentlessFury'); p.st.relentless=true; } } },
   async combatOptions(g,p){
     const dm=p.st.comps.filter(c=>c.abil&&c.amt>0);
-    if (g.canUse(p,'ControlledRage') && dm.length && p.draw.some(t=>t.t==='RS')){ const big=p.hp<=30; const u=await g.ask(p,'react',{title:`Use Controlled Rage (+${big?3:1} damage to one activated ability)?`,kind:'rage'}); if (u){ await g.useMk(p,'ControlledRage'); const c=await sgPickComp(g,p,dm,`Controlled Rage: which ability gets +${big?3:1}?`); c.amt+= big?3:1; } }
+    if (g.canUse(p,'ControlledRage') && !g.T.noMod && dm.length && p.draw.some(t=>t.t==='RS')){ const big=p.hp<=30; const u=await g.ask(p,'react',{title:`Use Controlled Rage (+${big?3:1} damage to one activated ability)?`,kind:'rage'}); if (u){ await g.useMk(p,'ControlledRage'); const c=await sgPickComp(g,p,dm,`Controlled Rage: which ability gets +${big?3:1}?`); c.amt+= big?3:1; } }
     if (g.canUse(p,'LastDaughter') && dm.length){ const allMode=p.hp<=10 && p.draw.filter(t=>t.t==='YS'&&!g.isAllocated(p,t)).length>=2; const u=await g.ask(p,'react',{title:allMode?'Use Last Daughter (spend 2 Yellow Suns: all your damage this turn is indefensible)?':'Use Last Daughter (one ability becomes indefensible)?',kind:'lastd'}); if (u){ await g.useMk(p,'LastDaughter'); if (allMode){ p.st.allIndefSelf=true; let n=2; for (const t of p.draw.filter(t=>t.t==='YS'&&!g.isAllocated(p,t))){ if(n-->0) p.st.allocTok.add(t.id);} p.st.comps.forEach(c=>c.indef=true); } else (await sgPickComp(g,p,dm.filter(c=>!c.indef).length?dm.filter(c=>!c.indef):dm,'Last Daughter: which ability becomes indefensible?')).indef=true; } }
   },
-  poolMods(g,p,comps){ if (p.st.relentless && p.hp<=20){ const un=p.draw.filter(t=>t.t==='RS'&&!g.isAllocated(p,t)).length; if (un) comps.push({src:'unused Red Suns',amt:un*2,tag:'rs'}); } if (p.st.allIndefSelf) comps.forEach(c=>c.indef=true); return comps; },
+  poolMods(g,p,comps){ if (p.st.relentless && p.hp<=20 && !g.T.noMod){ /* Shield Wall: Red Suns still count as Combat, but add no damage */ const un=p.draw.filter(t=>t.t==='RS'&&!g.isAllocated(p,t)).length; if (un) comps.push({src:'unused Red Suns',amt:un*2,tag:'rs'}); } if (p.st.allIndefSelf) comps.forEach(c=>c.indef=true); return comps; },
   challenges:[
     {key:'sg_1',name:'Kara Zor-El',text:'+5 recover (all players). If this card is drawn on the first turn, reshuffle the deck and draw again.',firstTurnRedraw:true,onReveal:async g=>{ for (const p of g.players) g.heal(p,5,'challenge card'); }},
     {key:'sg_2',name:'Kryptonian Punch',text:'You may remove one x1 token from your arsenal and return it to the supply.',onReveal:async g=>{ for (const p of g.players){ const c=p.bag.filter(t=>BASIC.includes(t.t)&&t.k==='x1'); if(!c.length) continue; const keys=[...new Set(c.map(tokKey))]; const pick=await g.choose(p,'Kryptonian Punch: remove one x1 token from your arsenal?',keys.map(k=>({id:k,label:tokName(c.find(t=>tokKey(t)===k))})),{optional:true}); if (pick){ const t=p.bag.find(x=>tokKey(x)===pick); p.bag.splice(p.bag.indexOf(t),1); g.returnToSupply(p,t); g.log(`${p.name} removes ${tokName(t)}`,'info'); g.T.removedNC=(g.T.removedNC||0)+1; } } }},
@@ -2083,13 +2083,13 @@ const CHEETAH = defaults({
   async poolDefense(g,p,att){ // Too Fast To Pin Down
     const pool=att.st.pool; if (!pool||pool.total<2) return;
     const h=p.draw.filter(t=>t.t==='H'&&!g.isAllocated(p,t));
-    if (g.canUse(p,'TooFast') && h.length>=2){ const u=await g.ask(p,'react',{title:`Use Too Fast To Pin Down (spend 2 Hunt) to halve ${att.name}'s damage pool of ${pool.total}?`,kind:'toofast',amt:pool.total});
+    if (g.canUse(p,'TooFast') && !g.T.noMod && h.length>=2){ const u=await g.ask(p,'react',{title:`Use Too Fast To Pin Down (spend 2 Hunt) to halve ${att.name}'s damage pool of ${pool.total}?`,kind:'toofast',amt:pool.total});
       if (u && await g.targetedSpecial(p,att,'TooFast')){ for (const t of h.slice(0,2)){ p.st.allocTok.add(t.id); } pool.halved=Math.max(1,Math.floor(pool.total/2)); g.log(`${att.name}'s damage pool is halved to ${pool.halved}`,'use'); } }
   },
   async combatOptions(g,p){
     const h=()=>p.draw.filter(t=>t.t==='H'&&!g.isAllocated(p,t));
     const dm=p.st.comps.filter(c=>c.abil&&c.amt>0);
-    if (g.canUse(p,'CloseDistance') && h().length>=2 && dm.length){ const best=dm.slice().sort((a,b)=>b.amt-a.amt)[0]; const u=await g.ask(p,'react',{title:dm.length>1&&p.human?'Use Close the Distance (spend 2 Hunt) to resolve one of your abilities a second time?':`Use Close the Distance (spend 2 Hunt) to resolve ${best.src} (${best.amt}) a second time?`,kind:'close'}); if (u){ const pick=await sgPickComp(g,p,dm,'Close the Distance: which ability resolves a second time?'); await g.useMk(p,'CloseDistance'); h().slice(0,2).forEach(t=>p.st.allocTok.add(t.id)); p.st.comps.push(Object.assign({},pick,{src:pick.src+' (again)'})); } }
+    if (g.canUse(p,'CloseDistance') && !g.T.noMod && h().length>=2 && dm.length){ const best=dm.slice().sort((a,b)=>b.amt-a.amt)[0]; const u=await g.ask(p,'react',{title:dm.length>1&&p.human?'Use Close the Distance (spend 2 Hunt) to resolve one of your abilities a second time?':`Use Close the Distance (spend 2 Hunt) to resolve ${best.src} (${best.amt}) a second time?`,kind:'close'}); if (u){ const pick=await sgPickComp(g,p,dm,'Close the Distance: which ability resolves a second time?'); await g.useMk(p,'CloseDistance'); h().slice(0,2).forEach(t=>p.st.allocTok.add(t.id)); p.st.comps.push(Object.assign({},pick,{src:pick.src+' (again)'})); } }
   },
   async combatEnd(g,p){
     const o=g.opp(p);
@@ -2144,7 +2144,7 @@ const LEX = defaults({
     A_('lx_4d','4th Dimensional Arm',['F','R','Cr','A'],{dmgv:4,text:'+Mechano-Men',grp:'4d',fx:async(g,p,s)=>{dmg(g,p,s,4);g.gain(p,'MechanoMen');}}),
     A_('lx_4d2','4th Dimensional Arm +',['F','R','Cr','A','C'],{plusOf:'lx_4d',dmgv:6,text:'+Mechano-Men',grp:'4d',fx:async(g,p,s)=>{dmg(g,p,s,6);g.gain(p,'MechanoMen');}}),
   ],
-  finisher:A_('lx_fin','World Domination',['Cr','Cr','Cr','Cr',[['Cr'],['F','F']]],{dmgv:10,text:'+The Totality, Upper Hand, Mechano-Men',fx:async(g,p,s)=>{ s.finDmg=10+2*g.relicsIn(p,s.ai); ['Totality','UpperHand','MechanoMen'].forEach(m=>g.gain(p,m)); }}),
+  finisher:A_('lx_fin','World Domination',['Cr','Cr','Cr','Cr',[['Cr'],['F','F']]],{dmgv:10,text:'+The Totality, Upper Hand, Mechano-Men',fx:async(g,p,s)=>{ s.finDmg=10+(g.T.noMod?0:2*g.relicsIn(p,s.ai)); ['Totality','UpperHand','MechanoMen'].forEach(m=>g.gain(p,m)); }}),
   bonus:{4:['res',2],7:['unit','A'],10:['res',1],11:['unit','C'],13:['heal',2],14:['unit','Cr']},
   async recovery(g,p){ const d=[]; let need=4, guard=0; while (need>0 && guard++<20){ const t=g.rawDraw(p); if(!t) break; d.push(t); if (t.t!=='F') need--; }
     g.log(`${p.name}'s recovery draw: ${d.map(tokName).join(', ')}`,'info'); const healed=cnt(d,'Cr')?g.heal(p,cnt(d,'Cr')*3,'recovery',{effect:true}):0; const rl=cnt(d,'RL'); if (rl) await g.damage(p,g.opp(p),rl,{label:'Relic'}); returnAll(g,p,d); return {healed}; },
@@ -2411,7 +2411,7 @@ const AI = {
     const abil=d.abilities.slice(); const fin=d.finisher;
     const pool=[...abil]; if (fin) pool.push(fin);
     let best={v:-1,sel:[],fin:false};
-    const perC=(p.def.key==='supergirl'&&p.st.crisisDrawn===2)?2:1;
+    const perC=(p.def.key==='supergirl'&&p.st.crisisDrawn===2&&!g.T.noMod)?2:1;
     const N=pool.length; const limit=p.st.limitOne?1:9;
     const paramOpts=(a)=>{ if (!a.param) return [{}]; if (a.id==='cf_cl'){ const m=p.draw.filter(t=>t.t==='M').length+p.st.bonusUnits.filter(b=>b.c==='M').length; const r=[]; for (let x=Math.max(1,m);x>=1;x--) r.push({x}); return r.slice(0,3); } return [{}]; };
     const evalSel=(sel)=>{
@@ -3226,7 +3226,7 @@ function combatHtml(g,p,d){
   if (sol){ sol.items.forEach((it,i)=>{ if(!sol.used[i]&&it.c==='C') uc++; });
   }
   const tpX=()=>{ let r=0; p.draw.forEach(t=>{ if(t.t==='R') r+=(t.k==='x2'?2:1); }); return Math.max(0,r+(p.st.resBonus||0)+(sel.some(y=>y.abil.id==='bm_ss')?3:0)+(p.st.resAdj||0)+(g.T.cardRes||0))+(p.st.gadgetsPlayed||0); }; /* Tactical Payback's X so far */
-  const est=sel.reduce((s,x,ai)=>{ const v=x.abil.id==='bm_tp'?tpX():x.abil.dmgv; const rb=(sol && p.def.key==='lex' && typeof v==='number' && v>0)? 2*sol.assign[ai].filter(i=>sol.items[i].c==='RL').length : 0; return s+rb+(typeof v==='number'?v:(x.abil.id==='cf_cl'?(x.params.x||1):0)); },0);
+  const est=sel.reduce((s,x,ai)=>{ const v=x.abil.id==='bm_tp'?tpX():x.abil.dmgv; const rb=(sol && p.def.key==='lex' && typeof v==='number' && v>0 && !g.T.noMod)? 2*sol.assign[ai].filter(i=>sol.items[i].c==='RL').length : 0; return s+rb+(typeof v==='number'?v:(x.abil.id==='cf_cl'?(x.params.x||1):0)); },0);
   info = (UI.cs.note?`<span class="bad">${UI.cs.note}</span> `:'') + (ok? `Unused Combat: <b>${uc}</b> · listed damage <b>${est}</b>` : `<span class="bad">You can't pay for this combination with your current draw.</span>`);
   const lasso = p.st.lassoed? `<p class="warn">Lasso of Truth: only ${esc((d.abilities.find(a=>a.id===p.st.lassoed)||{}).name||'')} may deal damage this turn.</p>`:'';
   const limit = (p.st.limitOne? `<p class="warn">Crisis turn: you may activate one ability. Picking another replaces it.</p>`:'') + relicHint(g,p);
